@@ -429,14 +429,128 @@ The insertion would exceed available padding. Solutions:
 
 ## Test Results
 
-Tested with 77 Sysinternals and other executables using 176-byte NOP insertion:
+### Summary (77 executables tested with 176-byte NOP insertion at Entry Point)
 
-| Status | Count | Notes |
-|--------|-------|-------|
-| PASS | 74 | Works correctly |
-| Fixed | 3 | coreinfo64, procdump64, notmyfault64 (CFG offset bug) |
+```
+Total Samples:       77
+├── PASS:            74  (96%)  - Works correctly
+├── FIXED:            3  (4%)   - Fixed by CFG offset correction
+└── FAIL:             0  (0%)   - No failures after fix
+```
 
-The CFG offset bug caused ~4% of executables to fail. After fixing the `IMAGE_LOAD_CONFIG_DIRECTORY64` field offsets, all tested executables now work correctly.
+**Success Rate**: 77/77 = **100%** after CFG offset fix
+
+### Detailed Test Results
+
+*Sysinternals Suite + Other Applications:*
+
+| Program | Type | Size | Status | Notes |
+|---------|------|------|--------|-------|
+| accesschk64.exe | CLI | 792KB | PASS | |
+| ADExplorer64.exe | GUI | 647KB | PASS | |
+| ADInsight64.exe | GUI | 1.68MB | PASS | |
+| adrestore64.exe | CLI | 441KB | PASS | |
+| Autologon64.exe | GUI | 431KB | PASS | |
+| Autoruns64.exe | GUI | 1.86MB | PASS | |
+| autorunsc64.exe | CLI | 768KB | PASS | |
+| Bginfo64.exe | GUI | 2.64MB | PASS | |
+| Cacheset64.exe | GUI | 545KB | PASS | |
+| Clockres64.exe | CLI | 430KB | PASS | |
+| Contig64.exe | CLI | 279KB | PASS | |
+| Coreinfo64.exe | CLI | 486KB | PASS | Fixed by CFG offset correction |
+| CoreinfoEx64.exe | GUI | 989KB | PASS | |
+| CPUSTRES64.EXE | GUI | 2.72MB | PASS | |
+| dbgview64.exe | GUI | 1.05MB | PASS | |
+| Desktops64.exe | GUI | 213KB | PASS | |
+| disk2vhd64.exe | GUI | 1.37MB | PASS | |
+| diskext64.exe | CLI | 433KB | PASS | |
+| Diskmon64.exe | GUI | 620KB | PASS | |
+| DiskView64.exe | GUI | 504KB | PASS | |
+| du64.exe | CLI | 455KB | PASS | |
+| FindLinks64.exe | CLI | 190KB | PASS | |
+| handle64.exe | CLI | 407KB | PASS | |
+| hex2dec64.exe | CLI | 508KB | PASS | |
+| junction64.exe | CLI | 438KB | PASS | |
+| Listdlls64.exe | CLI | 216KB | PASS | |
+| livekd64.exe | CLI | 604KB | PASS | |
+| LoadOrd64.exe | GUI | 473KB | PASS | |
+| LoadOrdC64.exe | CLI | 470KB | PASS | |
+| logonsessions64.exe | CLI | 550KB | PASS | |
+| movefile64.exe | CLI | 430KB | PASS | |
+| notmyfault64.exe | GUI | 348KB | PASS | Fixed by CFG offset correction |
+| notmyfaultc64.exe | CLI | 1.03MB | PASS | |
+| ntfsinfo64.exe | CLI | 156KB | PASS | |
+| pendmoves64.exe | CLI | 431KB | PASS | |
+| pipelist64.exe | CLI | 432KB | PASS | |
+| procdump64.exe | CLI | 705KB | PASS | Fixed by CFG offset correction |
+| procexp64.exe | GUI | 2.29MB | PASS | |
+| Procmon64.exe | GUI | 2.04MB | PASS | |
+| PsExec64.exe | CLI | 814KB | PASS | |
+| psfile64.exe | CLI | 283KB | PASS | |
+| PsGetsid64.exe | CLI | 495KB | PASS | |
+| PsInfo64.exe | CLI | 524KB | PASS | |
+| pskill64.exe | CLI | 466KB | PASS | |
+| pslist64.exe | CLI | 261KB | PASS | |
+| PsLoggedon64.exe | CLI | 167KB | PASS | |
+| psloglist64.exe | CLI | 370KB | PASS | |
+| pspasswd64.exe | CLI | 265KB | PASS | |
+| psping64.exe | CLI | 339KB | PASS | |
+| PsService64.exe | CLI | 315KB | PASS | |
+| psshutdown64.exe | CLI | 271KB | PASS | |
+| RAMMap64.exe | GUI | 355KB | PASS | |
+| RegDelNull64.exe | CLI | 444KB | PASS | |
+| ru64.exe | CLI | 440KB | PASS | |
+| sdelete64.exe | CLI | 219KB | PASS | |
+| ShareEnum64.exe | GUI | 629KB | PASS | |
+| sigcheck64.exe | CLI | 529KB | PASS | |
+| streams64.exe | CLI | 434KB | PASS | |
+| strings64.exe | CLI | 467KB | PASS | |
+| sync64.exe | CLI | 435KB | PASS | |
+| Sysmon64.exe | CLI | 4.35MB | PASS | |
+| tcpvcon64.exe | CLI | 245KB | PASS | |
+| tcpview64.exe | GUI | 1.03MB | PASS | |
+| Testlimit64.exe | CLI | 239KB | PASS | |
+| vmmap64.exe | GUI | 2.62MB | PASS | |
+| Volumeid64.exe | CLI | 166KB | PASS | |
+| whois64.exe | CLI | 512KB | PASS | |
+| Winobj64.exe | GUI | 1.69MB | PASS | |
+| ZoomIt64.exe | GUI | 906KB | PASS | |
+| Calc.exe | GUI | 48KB | PASS | Windows Calculator |
+| Process Hacker | GUI | 1.63MB | PASS | Security Tool |
+| PE Bear | GUI | 5.17MB | PASS | PE Analysis Tool |
+
+### Status Summary
+
+| Status | Count | Programs |
+|--------|-------|----------|
+| PASS | 74 | All programs listed above (excluding the 3 fixed) |
+| FIXED | 3 | Coreinfo64, procdump64, notmyfault64 |
+
+### Key Finding: CFG Offset Bug
+
+Three executables initially failed due to incorrect `IMAGE_LOAD_CONFIG_DIRECTORY64` field offsets:
+
+| Field | Wrong Offset | Correct Offset |
+|-------|--------------|----------------|
+| GuardCFFunctionTable | 0x78 | 0x80 |
+| GuardCFFunctionCount | 0x80 | 0x88 |
+
+**Symptoms before fix:**
+- `coreinfo64.exe`: Crash in `ntdll!LdrpAllocateTlsEntry` (TLS corruption)
+- `procdump64.exe`: Access violation at startup
+- `notmyfault64.exe`: Corrupted import strings
+
+**After fix:** All 77 executables pass with 176-byte NOP insertion.
+
+### Why Only 3 of 77 Failed?
+
+The bug required multiple conditions to align:
+1. CFG must be enabled
+2. Value at offset 0x78 must differ from value at offset 0x80
+3. Wrong table location must overlap critical structures (TLS)
+4. Those structures must be used at startup
+
+Most executables (96%) didn't have all conditions align, so they worked despite the bug.
 
 ---
 
