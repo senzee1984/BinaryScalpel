@@ -15,6 +15,7 @@ public sealed record BinaryDocument(string Path, PeAnalyzer Analyzer, string Sha
     public string Name => System.IO.Path.GetFileName(Path);
     internal ImpactAnalyzer Engine { get; } = new(Analyzer);
     internal object AnalysisLock { get; } = new();
+    internal IReadOnlyList<(uint Rva, int Size)>? PlacementPadding { get; set; }
 }
 
 public sealed record PreparedEdit(BinaryDocument Document, ImpactAnalysis Analysis, byte[] Payload,
@@ -23,6 +24,8 @@ public sealed record PreparedEdit(BinaryDocument Document, ImpactAnalysis Analys
 {
     public InsertionMethod Method { get; init; }
     public Placement? Placement { get; init; }
+    public TrampolineInfo? Trampoline { get; init; }
+    public string PlacementPermissions { get; init; } = "";
     public IReadOnlyList<Placement> CaveCandidates { get; init; } = [];
     public uint SectionRawSize { get; init; }
     public string MethodLabel => Method switch { InsertionMethod.NewSection => "New section", InsertionMethod.CodeCave => "Code cave", _ => "Segmented absorption" };

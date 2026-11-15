@@ -11,12 +11,13 @@ public static class PicAssembler
     public static async Task<(byte[] Bytes, uint Rva)> CompileForEditAsync(BinaryDocument document, string source,
         InsertionMethod method, uint insertion, CancellationToken token, string? sectionName = null, uint? caveRva = null)
     {
+        int restoredSize = method == InsertionMethod.InPlace ? 0 : TrampolineService.ReadHook(document, insertion, token).OverwriteSize;
         uint origin = method == InsertionMethod.InPlace ? insertion : 0;
         for (int pass = 0; pass < 4; pass++)
         {
             byte[] bytes = await AssembleAsync(document, source, origin, token);
             uint target = method == InsertionMethod.InPlace ? insertion :
-                await Task.Run(() => PlacementService.Locate(document, method, bytes.Length, token, sectionName, caveRva).Rva, token);
+                await Task.Run(() => checked(PlacementService.Locate(document, method, bytes.Length, token, sectionName, caveRva, insertion).Rva + (uint)restoredSize), token);
             if (target == origin) return (bytes, origin);
             origin = target;
         }

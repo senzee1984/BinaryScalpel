@@ -128,7 +128,14 @@
                     <TabItem Header="Patched preview">
                       <Grid Background="{DynamicResource CodeBrush}">
                         <StackPanel IsVisible="{Binding NoPreview}" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="Nothing has been changed yet." FontSize="18"/><TextBlock Text="Analyze an insertion to preview the resulting instructions." Classes="muted"/></StackPanel>
-                        <Grid IsVisible="{Binding HasPreview}" RowDefinitions="38,*"><TextBlock Text="In-memory candidate · original file is unchanged" Classes="success" Margin="16,12" FontSize="11"/><ListBox Grid.Row="1" ItemsSource="{Binding PreviewInstructions}" Margin="8,0"/></Grid>
+                        <Grid IsVisible="{Binding HasPreview}" RowDefinitions="38,*">
+                          <TextBlock Text="In-memory candidate · original file is unchanged" Classes="success" Margin="16,12" FontSize="11"/>
+                          <ListBox Grid.Row="1" ItemsSource="{Binding PreviewInstructions}" Margin="8,0" IsVisible="{Binding HasDisplacement}"/>
+                          <TabControl Grid.Row="1" IsVisible="{Binding HasPlacement}">
+                            <TabItem Header="Hook site"><ListBox ItemsSource="{Binding PreviewInstructions}" Margin="8,0"/></TabItem>
+                            <TabItem Header="Trampoline"><ListBox ItemsSource="{Binding TrampolineInstructions}" Margin="8,0"/></TabItem>
+                          </TabControl>
+                        </Grid>
                       </Grid>
                     </TabItem>
                   </TabControl>
@@ -243,7 +250,7 @@
                   <StackPanel Margin="20" Spacing="18">
                     <StackPanel Spacing="5"><TextBlock Text="INSERTION" Classes="eyebrow"/><TextBlock Text="Make your edit" FontSize="21" FontWeight="SemiBold"/></StackPanel>
                     <StackPanel Spacing="8" IsEnabled="{Binding CanInteract}"><TextBlock Text="Method"/><ComboBox Name="MethodSelector" ItemsSource="{Binding Methods}" SelectedIndex="{Binding Method}"/><TextBlock Text="{Binding MethodHint}" Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
-                    <StackPanel Spacing="9" IsEnabled="{Binding CanInteract}" IsVisible="{Binding IsInPlace}">
+                    <StackPanel Spacing="9" IsEnabled="{Binding CanInteract}">
                       <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Location" VerticalAlignment="Center"/><ComboBox Width="108" MinHeight="28" Padding="8,4" Grid.Column="1" ItemsSource="{Binding AddressKinds}" SelectedItem="{Binding AddressKind}"/></Grid>
                       <TextBox Text="{Binding Address}" Classes="mono" Watermark="0x000012A0"/>
                       <Grid ColumnDefinitions="*,8,*"><Button Content="Entry point" Classes="ghost" Click="UseEntryPoint" FontSize="11" Padding="6,6"/><Button Grid.Column="2" Content="Use selected" Classes="ghost" Click="UseSelected" FontSize="11" Padding="6,6"/></Grid>
@@ -263,7 +270,7 @@
                     </StackPanel>
                     <Border Height="1" Background="{DynamicResource LineBrush}"/>
                     <StackPanel IsVisible="{Binding IsNewSection}" IsEnabled="{Binding CanInteract}" Spacing="8">
-                      <TextBlock Text="Section name"/><TextBox Name="SectionNameBox" Text="{Binding SectionName}" MaxLength="8" Classes="mono" Watermark=".bsc"/>
+                      <TextBlock Text="Section name"/><TextBox Name="SectionNameBox" Text="{Binding SectionName}" MaxLength="8" Classes="mono" Watermark=".hook"/>
                       <TextBlock Text="1–8 ASCII characters · permissions R-X" Classes="quiet" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
                     <StackPanel IsVisible="{Binding IsCodeCave}" IsEnabled="{Binding CanInteract}" Spacing="8">

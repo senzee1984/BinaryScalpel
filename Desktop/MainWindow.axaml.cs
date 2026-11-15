@@ -117,7 +117,7 @@ public partial class MainWindow : Window
         if (_vm.Document is null || _vm.IsBusy) return;
         try
         {
-            uint rva = _vm.IsInPlace ? Services.WorkbenchService.ParseAddress(_vm.Address, _vm.AddressKind, _vm.Document) : _vm.Document.Analyzer.GetEntryPointRva();
+            uint rva = Services.WorkbenchService.ParseAddress(_vm.Address, _vm.AddressKind, _vm.Document);
             var editor = new PicEditorWindow(_vm.Document, (Services.InsertionMethod)_vm.Method, rva, _vm.AssemblySource, _vm.SectionName, _vm.SelectedCaveRva);
             if (await editor.ShowDialog<bool>(this)) { _vm.AssemblySource = editor.Source; _vm.PayloadKind = 3; }
         }

@@ -13,7 +13,8 @@ internal static class QolChecks
         void Check(bool value, string message) { if (!value) throw new Exception(message); checks++; }
         void Reject(Action action, string message)
         { try { action(); } catch (InvalidOperationException) { checks++; return; } throw new Exception(message); }
-        byte[] code = Enumerable.Repeat((byte)0xCC, 256).ToArray(); code[0] = 0xC3;
+        byte[] code = Enumerable.Repeat((byte)0xCC, 256).ToArray();
+        new byte[] { 0x48, 0x8B, 0x05, 0x79, 0, 0, 0, 0xC3 }.CopyTo(code, 0);
         string fixture = Path.Combine(directory, "fixture.exe");
         File.WriteAllBytes(fixture, RegressionChecks.Fixture(code));
         var doc = WorkbenchService.Open(fixture);
@@ -23,13 +24,13 @@ internal static class QolChecks
             byte[] payload = [0x90, 0x90, 0x90];
             var edit = PlacementService.Prepare(doc, method, payload, "test", progress, CancellationToken.None);
             byte[] output = edit.Output!; var pe = new PeAnalyzer(output);
-            int offset = (int)pe.RvaToOffset(edit.Analysis.InsertionRva)!;
+            int offset = (int)pe.RvaToOffset(edit.Trampoline!.PayloadRva)!;
             Check(output.AsSpan(offset, 3).SequenceEqual(payload), $"{method}: payload placement");
-            Check(output[offset + 3] == 0xE9 && (long)edit.Analysis.InsertionRva + 8 + BitConverter.ToInt32(output, offset + 4) == 0x1000,
+            Check(output[offset + 3] == 0xE9 && (long)edit.Trampoline!.PayloadRva + 8 + BitConverter.ToInt32(output, offset + 4) == 0x1007,
                 $"{method}: return branch target");
-            Check(output[0x200] == 0xC3, $"{method}: original entry instruction changed");
+            Check(output[0x200] == 0xE9 && output[0x205] == 0x90 && output[0x206] == 0x90 && pe.GetEntryPointRva() == 0x1000, $"{method}: hook JMP/NOP or unchanged PE entry missing");
             Check(pe.Sections.Count == doc.Analyzer.Sections.Count + (method == InsertionMethod.NewSection ? 1 : 0), $"{method}: section count");
-            Check(WorkbenchService.Disassemble(doc, edit.Analysis.InsertionRva, output)[0].Mnemonic == "nop", $"{method}: preview mapping");
+            Check(WorkbenchService.Disassemble(doc, edit.Trampoline!.PayloadRva, output)[0].Mnemonic == "nop", $"{method}: preview mapping");
             await WorkbenchService.ExportAsync(edit, Path.Combine(directory, method + ".exe"));
         }
         Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fixture))) == doc.Sha256, "Source was modified");
@@ -42,7 +43,7 @@ internal static class QolChecks
         byte[] overlay = RegressionChecks.Fixture(code).Concat(new byte[] { 1, 2, 3, 4, 5 }).ToArray();
         var overlayDoc = new BinaryDocument("fixture", new PeAnalyzer(overlay), "", "", []);
         var overlayEdit = PlacementService.Prepare(overlayDoc, InsertionMethod.NewSection, [0x90], "test", progress, default);
-        Check(overlayEdit.Output!.AsSpan(0x400, 5).SequenceEqual(overlay.AsSpan(0x400)), "Overlay was moved or overwritten");
+        Check(overlayEdit.Output!.AsSpan(0x600, 5).SequenceEqual(overlay.AsSpan(0x400)), "Overlay did not follow the new section");
         var named = PlacementService.Prepare(doc, InsertionMethod.NewSection, [0x90], "test", progress, default, ".patch");
         Check(new PeAnalyzer(named.Output!).GetSection(".patch") is not null && named.Report.Contains("Section: .patch"), "Custom section name did not reach the output/report");
         Reject(() => PlacementService.Prepare(doc, InsertionMethod.NewSection, [0x90], "test", progress, default, ".text"), "Duplicate section name accepted");
@@ -54,20 +55,20 @@ internal static class QolChecks
         Check(candidates.Count >= 2 && candidates.All(c => multiDoc.Analyzer.RawData.AsSpan((int)c.Offset, c.Capacity).ToArray().All(b => b is 0 or 0xCC)), "Cave capacity includes non-padding bytes");
         var chosen = candidates[^1];
         var chosenEdit = PlacementService.Prepare(multiDoc, InsertionMethod.CodeCave, new byte[16], "test", progress, default, caveRva: chosen.Rva);
-        Check(chosenEdit.Analysis.InsertionRva == chosen.Rva && chosenEdit.Placement == chosen && chosenEdit.CaveCandidates.Count == candidates.Count, "Explicit cave selection ignored");
+        Check(chosenEdit.Trampoline!.Rva == chosen.Rva && chosenEdit.Placement == chosen && chosenEdit.CaveCandidates.Count == candidates.Count, "Explicit cave selection ignored");
         Reject(() => PlacementService.Prepare(multiDoc, InsertionMethod.CodeCave, new byte[chosen.Capacity], "test", progress, default, caveRva: chosen.Rva), "Stale or undersized cave silently replaced");
 
         var vm = new WorkbenchViewModel(); await vm.OpenAsync(fixture); vm.Method = 1; await vm.AnalyzeAsync();
         Check(vm.CanExport && vm.PlanTitle == "New section" && vm.PreviewInstructions.Count > 0, "New section view model integration");
         vm.SectionName = ".custom"; Check(!vm.CanExport, "Section name change retained an old preview");
         await vm.AnalyzeAsync();
-        Check(vm.CanExport && vm.Metric1 == ".custom" && vm.Metric3Label == "RAW ALLOCATION" && vm.PlacementFacts.Count > 0 && vm.ImageEntryDisplay.Contains("→"), "Method 1 metrics did not reflect placement");
+        Check(vm.CanExport && vm.Metric1 == ".custom" && vm.Metric3Label == "RAW ALLOCATION" && vm.PlacementFacts.Count > 0 && vm.ImageEntryDisplay == vm.EntryPoint, "Method 1 metrics did not reflect placement");
         vm.Method = 2; Check(!vm.CanExport && !vm.HasPreview, "Method change retained stale preview");
         await vm.AnalyzeAsync(); Check(vm.CanExport && vm.PlanTitle == "Code cave", "Cave view model integration");
         await vm.FindCavesAsync(); Check(vm.CaveOptions.Count > 1 && !vm.CanExport, "Cave discovery did not invalidate preview/populate candidates");
         vm.SelectedCave = vm.CaveOptions[1]; uint selectedRva = vm.SelectedCaveRva!.Value;
         await vm.AnalyzeAsync();
-        Check(vm.CanExport && vm.Edit!.Analysis.InsertionRva == selectedRva && vm.Metric1Label == "CANDIDATES" && vm.Metric4Label == "REMAINING", "Method 2 selection/metrics not reflected");
+        Check(vm.CanExport && vm.Edit!.Trampoline!.Rva == selectedRva && vm.Metric1Label == "CANDIDATES" && vm.Metric4Label == "REMAINING", "Method 2 selection/metrics not reflected");
         vm.NopCount = "17"; Check(vm.SelectedCaveRva is null && vm.CaveOptions.Count == 1 && !vm.CanExport, "Payload change retained stale candidates");
         vm.AssemblySource = "nop"; vm.PayloadKind = 3; await vm.AnalyzeAsync();
         Check(vm.CanExport && vm.Edit!.Payload.AsSpan().SequenceEqual(new byte[] { 0x90 }), "Assembly view model integration");

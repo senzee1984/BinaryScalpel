@@ -12,6 +12,26 @@ if (args.Length == 1 && args[0] == "--self-test")
     File.WriteAllBytes(fixture, QolChecks.RuntimeFixture());
     await RegressionChecks.Run(fixture, Path.Combine(directory, "core"));
     await QolChecks.Run(fixture, Path.Combine(directory, "qol"));
+    await TrampolineChecks.Run(Path.Combine(directory, "trampoline"));
+    return;
+}
+if (args.Length is 8 or 9 && args[0] == "--placement")
+{
+    var doc = WorkbenchService.Open(args[1]);
+    var method = args[2] == "1" ? InsertionMethod.NewSection : InsertionMethod.CodeCave;
+    uint hook = WorkbenchService.ParseAddress(args[3], "RVA", doc);
+    int payloadKind = args[4] switch { "nop" => 0, "hex" => 1, "bin" => 2, _ => throw new ArgumentException("Payload kind") };
+    byte[] bytes = WorkbenchService.CreatePayload(payloadKind, args[5], args[5], args[5]);
+    uint? cave = args.Length == 9 ? WorkbenchService.ParseAddress(args[8], "RVA", doc) : null;
+    var plan = PlacementService.Prepare(doc, method, bytes, args[4], new SilentProgress(), default, args[7], cave, hook);
+    await WorkbenchService.ExportAsync(plan, args[6] + ".exe");
+    await File.WriteAllTextAsync(args[6] + ".txt", plan.Report);
+    await File.WriteAllTextAsync(args[6] + ".json", JsonSerializer.Serialize(new {
+        hook, overwritten = plan.Trampoline!.Hook.OverwriteSize, trampoline = plan.Placement!.Rva,
+        offset = plan.Placement.Offset, capacity = plan.Placement.Capacity, section = plan.Placement.Section,
+        payload = plan.Trampoline.PayloadRva, continuation = plan.Trampoline.Hook.ReturnRva,
+        required = plan.Trampoline.RequiredSpace, footprint = plan.Trampoline.TotalFootprint
+    }));
     return;
 }
 // A dependency-free regression driver. Python parity checks exercise the same service as the UI.
