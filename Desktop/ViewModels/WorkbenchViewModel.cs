@@ -22,6 +22,10 @@ public sealed class WorkbenchViewModel : Observable
     private int _payloadKind;
     private int _method;
     private string _assembly = "";
+    private string _sectionName = ".bsc";
+    private CaveOption _selectedCave = CaveOption.Automatic;
+    private bool _cavesScanned;
+    private bool _updatingCaves;
     private int _page;
     private int _codeTab;
     private uint _viewRva;
@@ -33,10 +37,17 @@ public sealed class WorkbenchViewModel : Observable
     public string BuildDetails => BuildIdentity.Details;
     public string[] AddressKinds { get; } = ["RVA", "VA", "File offset"];
     public string[] PayloadKinds { get; } = ["NOP placeholder", "Hex bytes", "Binary file", "PIC assembly"];
-    public string[] Methods { get; } = ["In-place · Method 3", "New section · Demo", "Code cave · Demo"];
-    public int Method { get => _method; set { if (Set(ref _method, value)) { Raise(nameof(IsInPlace)); Raise(nameof(MethodHint)); Invalidate(); } } }
+    public string[] Methods { get; } = ["In-place · Method 3", "New section · Method 1", "Code cave · Method 2"];
+    public int Method { get => _method; set { if (Set(ref _method, value)) { Raise(nameof(IsInPlace)); Raise(nameof(IsNewSection)); Raise(nameof(IsCodeCave)); Raise(nameof(MethodHint)); Raise(nameof(Warnings)); Raise(nameof(HasWarnings)); Invalidate(false); } } }
     public bool IsInPlace => Method == 0;
-    public string MethodHint => Method == 0 ? "Absorb the insertion into existing padding." : "Entry point → payload → original entry. Restore state and fall through; no RET.";
+    public bool IsNewSection => Method == 1;
+    public bool IsCodeCave => Method == 2;
+    public string MethodHint => Method switch { 0 => "Absorb the insertion into existing padding.", 1 => "Append a read/execute section. Run the payload, then return to the original entry.", _ => "Reuse an executable code cave. Run the payload, then return to the original entry." };
+    public string SectionName { get => _sectionName; set { if (Set(ref _sectionName, value)) Invalidate(false); } }
+    public CaveOption SelectedCave { get => _selectedCave; set { if (!_updatingCaves && value is not null && Set(ref _selectedCave, value)) Invalidate(false); } }
+    public uint? SelectedCaveRva => _selectedCave.Placement?.Rva;
+    public string CaveStatus => !_cavesScanned ? "Find candidates for this payload, or let analysis choose automatically." :
+        CaveOptions.Count == 1 ? "No candidate fits this payload and its 5-byte return jump." : $"{CaveOptions.Count - 1:N0} eligible candidates · capacity includes the return jump.";
     public string AssemblySource { get => _assembly; set { if (Set(ref _assembly, value)) Invalidate(); } }
     public PreparedEdit? Edit => _edit;
     public bool HasDocument => _document is not null;
@@ -50,8 +61,9 @@ public sealed class WorkbenchViewModel : Observable
     public bool HasPreview => _edit?.Output is not null;
     public bool NoPreview => !HasPreview;
     public bool HasError => !string.IsNullOrEmpty(_error);
-    public bool HasWarnings => _document?.Warnings.Count > 0;
-    public string Warnings => string.Join("\n", _document?.Warnings ?? []);
+    public bool HasWarnings => Warnings.Length > 0;
+    public string Warnings => string.Join("\n", (_document?.Warnings ?? []).Where(w => !IsNewSection || !w.StartsWith("No MSVC Rich"))
+        .Select(w => IsCodeCave && w.StartsWith("No MSVC Rich") ? "Toolchain unconfirmed. Review the discovered code caves before exporting." : w));
     public string Error { get => _error; private set { Set(ref _error, value); Raise(nameof(HasError)); } }
     public string Status { get => _status; private set => Set(ref _status, value); }
     public string Filename => _document?.Name ?? "No binary loaded";
@@ -63,7 +75,9 @@ public sealed class WorkbenchViewModel : Observable
     public string Compiler => _document?.Compiler ?? "MSVC x64 · native PE";
     public string ShortHash => _document is null ? "" : $"SHA-256  {_document.Sha256[..16].ToLowerInvariant()}…";
     public string FullHash => _document?.Sha256 ?? "";
-    public string SectionCount => _document is null ? "—" : $"{_document.Analyzer.Sections.Count} sections";
+    public string SectionCount => _document is null ? "—" : _edit?.Method == InsertionMethod.NewSection ?
+        $"{_document.Analyzer.Sections.Count} → {_document.Analyzer.Sections.Count + 1} sections" : $"{_document.Analyzer.Sections.Count} sections";
+    public string ImageEntryDisplay => _edit?.Placement is { } p ? $"{EntryPoint} → 0x{p.Rva:X8}" : EntryPoint;
     public string CodeLocation => $"{_document?.Analyzer.GetSectionForRva(_viewRva)?.Name ?? ".text"}   /   RVA 0x{_viewRva:X8}";
     public string SelectedAddress => _selectedInstruction is null ? "Select an instruction" : $"RVA 0x{_selectedInstruction.Rva:X8}";
     public string Verdict => _edit is null ? "Ready to analyze" : _edit.Analysis.IsFeasible ? "Ready for export" : "Insertion blocked";
@@ -73,6 +87,15 @@ public sealed class WorkbenchViewModel : Observable
     public string ReferenceCount => _edit?.References.Count.ToString("N0") ?? "—";
     public string AffectedSize => _edit is null ? "—" : FormatBytes(_edit.Analysis.AffectedRangeEnd - _edit.Analysis.InsertionRva);
     public string AvailablePadding => _edit is null ? "—" : $"{_edit.Analysis.AvailablePadding:N0} B";
+    public string Metric1Label => IsInPlace ? "SHIFT ZONES" : IsNewSection ? "SECTION" : "CANDIDATES";
+    public string Metric2Label => IsInPlace ? "REF. REPAIRS" : IsNewSection ? "PERMISSIONS" : "CAVE CAPACITY";
+    public string Metric3Label => IsInPlace ? "AFFECTED CODE" : IsNewSection ? "RAW ALLOCATION" : "REQUIRED SPACE";
+    public string Metric4Label => IsInPlace ? "PADDING FOUND" : IsNewSection ? "FILE GROWTH" : "REMAINING";
+    public string Metric1 => _edit is null ? "—" : IsInPlace ? ZoneCount : IsNewSection ? _edit.Placement?.Section ?? "—" : _edit.CaveCandidates.Count.ToString("N0");
+    public string Metric2 => _edit is null ? "—" : IsInPlace ? ReferenceCount : IsNewSection ? "R-X" : $"{_edit.Placement?.Capacity:N0} B";
+    public string Metric3 => _edit is null ? "—" : IsInPlace ? AffectedSize : IsNewSection ? $"{_edit.SectionRawSize:N0} B" : $"{_edit.Payload.Length + 5:N0} B";
+    public string Metric4 => _edit?.Output is null ? "—" : IsInPlace ? AvailablePadding : IsNewSection ?
+        $"+{_edit.Output.Length - _edit.Document.Analyzer.RawData.Length:N0} B" : $"{_edit.Placement!.Capacity - _edit.Payload.Length - 5:N0} B";
     public string ChangedBytes => _edit is null ? "—" : $"{_edit.ChangedBytes:N0}";
     public string AbsorptionSequence => _edit is null ? "Displacement will be visualized after analysis." :
         _edit.Method != InsertionMethod.InPlace ? $"Entry → 0x{_edit.Analysis.InsertionRva:X} → original entry" :
@@ -81,6 +104,9 @@ public sealed class WorkbenchViewModel : Observable
     public string PlanTitle => _edit?.MethodLabel ?? "Insertion plan";
     public string PlanHint => _edit?.Method == InsertionMethod.InPlace ? "Padding absorbs the shift. Code beyond the final zone stays in place." : "Original code stays in place. A direct jump resumes at the original entry point.";
     public bool HasDisplacement => _edit?.Method == InsertionMethod.InPlace;
+    public bool HasPlacement => _edit?.Placement is not null;
+    public string EmptyPlanHint => IsInPlace ? "Choose a location and payload to see displacement zones and reference repairs." :
+        IsNewSection ? "Choose a section name and payload to preview the new section and entry point." : "Find a code cave or use Automatic, then analyze its placement and remaining capacity.";
     public string AnalysisCaption => _edit is null ? "No plan yet" : $"{_edit.Payload.Length:N0} bytes at RVA 0x{_edit.Analysis.InsertionRva:X8}";
     public string ChangeCaption => _edit is null ? "" : $"{_edit.ChangedBytes:N0} changed bytes · first {_edit.Changes.Count:N0} changed runs shown";
     public string Report => _edit?.Report ?? "Analyze an insertion to generate a detailed report.";
@@ -108,9 +134,13 @@ public sealed class WorkbenchViewModel : Observable
     public string SummaryLocation => _edit is null ? "—" : $"RVA 0x{_edit.Analysis.InsertionRva:X8} · {_edit.Payload.Length:N0} payload bytes";
     public string SummaryImpact => _edit is null ? "—" : _edit.Method == InsertionMethod.InPlace ?
         $"{_edit.Zones.Count:N0} displacement zones · {_edit.References.Count:N0} repaired references" :
-        $"{_edit.MethodLabel} · original instructions stay in place";
+        $"{_edit.MethodLabel} · {_edit.Placement?.Section} · original instructions stay in place";
     public string SummaryValidation => _edit?.Output is not null ? "PE structure and payload verified. Ready to export a separate copy." : VerdictDetail;
-    public string SummaryReferences => _edit is null ? "No analysis yet." : _edit.References.Count == 0 ? "No existing references need relocation." :
+    public string SummaryHeading => IsInPlace ? "REFERENCE SUMMARY · TOP TYPES" : "PLACEMENT SUMMARY";
+    public string SummaryReferences => _edit is null ? "No analysis yet." : HasPlacement ?
+        $"Section: {_edit.Placement!.Section} · File offset: 0x{_edit.Placement.Offset:X8}\nEntry point: {ImageEntryDisplay}\n" +
+        (IsNewSection ? $"Raw allocation: {Metric3} · File growth: {Metric4}" : $"Candidates: {Metric1} · Capacity: {Metric2} · Remaining: {Metric4}") :
+        _edit.References.Count == 0 ? "No existing references need relocation." :
         string.Join("\n", _edit.References.GroupBy(r => r.Kind).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key}    {g.Count():N0}"));
     public int Page { get => _page; set { Set(ref _page, value); Raise(nameof(IsWorkspace)); Raise(nameof(IsPlan)); Raise(nameof(IsReport)); } }
     public bool IsWorkspace => Page == 0;
@@ -130,6 +160,8 @@ public sealed class WorkbenchViewModel : Observable
     public BatchObservableCollection<NarrativeStep> Steps { get; } = [];
     public BatchObservableCollection<ReferenceRow> References { get; } = [];
     public BatchObservableCollection<ChangeRow> Changes { get; } = [];
+    public BatchObservableCollection<FactRow> PlacementFacts { get; } = [];
+    public BatchObservableCollection<CaveOption> CaveOptions { get; } = [CaveOption.Automatic];
     public ObservableCollection<ActivityRow> Activities { get; } = [];
 
     public async Task OpenAsync(string path)
@@ -140,6 +172,7 @@ public sealed class WorkbenchViewModel : Observable
         {
             var doc = await Task.Run(() => WorkbenchService.Open(path));
             _document = doc; Invalidate();
+            SectionName = PlacementService.DefaultSectionName(doc);
             AddressKind = "RVA"; Address = $"0x{doc.Analyzer.GetEntryPointRva():X8}";
             JumpAddress = Address;
             Replace(Sections, doc.Analyzer.Sections.Select(s => new SectionRow(s.Name, $"0x{s.Rva:X8}",
@@ -197,17 +230,25 @@ public sealed class WorkbenchViewModel : Observable
             var document = _document; string kind = PayloadDescription;
             IsBusy = true; Status = "Analyzing insertion…"; _operation = new();
             var progress = new Progress<string>(message => Status = message);
-            byte[] payload = IsAssembly ? (await PicAssembler.CompileForEditAsync(document, AssemblySource, (InsertionMethod)Method, rva, _operation.Token)).Bytes :
+            byte[] payload = IsAssembly ? (await PicAssembler.CompileForEditAsync(document, AssemblySource, (InsertionMethod)Method, rva, _operation.Token, SectionName, SelectedCaveRva)).Bytes :
                 await Task.Run(() => WorkbenchService.CreatePayload(PayloadKind, NopCount, HexInput, BinaryPath));
             var edit = await Task.Run(() => IsInPlace ? WorkbenchService.Analyze(document, rva, payload, kind, progress, _operation.Token) :
-                PlacementService.Prepare(document, (InsertionMethod)Method, payload, kind, progress, _operation.Token));
+                PlacementService.Prepare(document, (InsertionMethod)Method, payload, kind, progress, _operation.Token, SectionName, SelectedCaveRva));
             _operation.Token.ThrowIfCancellationRequested();
             _edit = edit;
+            if (IsCodeCave) PublishCaves(edit.CaveCandidates);
+            Replace(PlacementFacts, edit.Placement is not { } p ? [] : new FactRow[] {
+                new("Section", p.Section), new("Payload RVA / file offset", $"0x{p.Rva:X8} / 0x{p.Offset:X8}"),
+                new("Entry point", $"0x{document.Analyzer.GetEntryPointRva():X8} → 0x{p.Rva:X8}"),
+                new("Required space", $"{payload.Length:N0} payload + 5 return jump = {payload.Length + 5:N0} B"),
+                new(IsNewSection ? "Raw allocation / file growth" : "Capacity / remaining", IsNewSection ? $"{edit.SectionRawSize:N0} B / +{edit.Output!.Length - document.Analyzer.RawData.Length:N0} B" : $"{p.Capacity:N0} B / {p.Capacity - payload.Length - 5:N0} B"),
+                new(IsNewSection ? "Section count" : "Eligible candidates", IsNewSection ? SectionCount : edit.CaveCandidates.Count.ToString("N0")) });
             Replace(Zones, edit.Zones); Replace(Steps, edit.Steps); Replace(Changes, edit.Changes); FilterReferences();
             Replace(PreviewInstructions, edit.Output is null ? [] : WorkbenchService.Disassemble(document, edit.Analysis.InsertionRva, edit.Output, insertion: edit.Analysis.InsertionRva));
             await DecodeAsync(rva); RefreshAnalysis(); Page = 1;
             Status = edit.Analysis.IsFeasible ? "Analysis complete · preview verified · nothing written yet" : "Insertion blocked · inspect the reasons in the analysis";
-            AddActivity(edit.Analysis.IsFeasible ? "Insertion planned" : "Insertion blocked", $"{payload.Length:N0} bytes · {edit.Analysis.ShiftZones.Count} zones · {edit.References.Count:N0} repairs");
+            AddActivity(edit.Analysis.IsFeasible ? "Insertion planned" : "Insertion blocked", IsInPlace ? $"{payload.Length:N0} bytes · {edit.Analysis.ShiftZones.Count} zones · {edit.References.Count:N0} repairs" :
+                $"{edit.MethodLabel} · {edit.Placement!.Section} · RVA 0x{edit.Placement.Rva:X8} · {payload.Length:N0} bytes");
         }
         catch (OperationCanceledException) { Status = "Analysis cancelled. No file was written."; AddActivity("Analysis cancelled", "The original file is unchanged."); }
         catch (Exception ex) { Fail("Analysis could not complete", ex); }
@@ -215,6 +256,33 @@ public sealed class WorkbenchViewModel : Observable
     }
 
     public void Cancel() { _operation?.Cancel(); Status = "Cancelling analysis…"; }
+
+    public async Task FindCavesAsync()
+    {
+        if (!CanAnalyze || !IsCodeCave || _document is null) return;
+        var document = _document; Invalidate(); Error = ""; IsBusy = true; _operation = new();
+        Status = "Finding eligible code caves…";
+        try
+        {
+            byte[] payload = IsAssembly ? await PicAssembler.AssembleAsync(document, AssemblySource, 0, _operation.Token) :
+                await Task.Run(() => WorkbenchService.CreatePayload(PayloadKind, NopCount, HexInput, BinaryPath));
+            var candidates = await Task.Run(() => PlacementService.FindCaves(document, payload.Length, _operation.Token));
+            _operation.Token.ThrowIfCancellationRequested(); PublishCaves(candidates); Status = CaveStatus;
+        }
+        catch (OperationCanceledException) { Status = "Cave search cancelled."; }
+        catch (Exception ex) { Fail("Could not find code caves", ex); }
+        finally { IsBusy = false; _operation?.Dispose(); _operation = null; }
+    }
+
+    private void PublishCaves(IReadOnlyList<Placement> caves)
+    {
+        uint? selected = SelectedCaveRva;
+        _updatingCaves = true;
+        Replace(CaveOptions, new[] { CaveOption.Automatic }.Concat(caves.Select(c => new CaveOption(c))));
+        _selectedCave = CaveOptions.FirstOrDefault(c => c.Placement?.Rva == selected) ?? CaveOption.Automatic;
+        _cavesScanned = true; Raise(nameof(SelectedCave)); Raise(nameof(CaveStatus));
+        _updatingCaves = false;
+    }
 
     public async Task ExportAsync(string path)
     {
@@ -247,9 +315,16 @@ public sealed class WorkbenchViewModel : Observable
     {
         try { return _document is null ? null : WorkbenchService.ParseAddress(Address, AddressKind, _document); } catch { return null; }
     }
-    private void Invalidate()
+    private void Invalidate(bool clearCaves = true)
     {
-        _edit = null; Zones.Clear(); Steps.Clear(); References.Clear(); Changes.Clear(); PreviewInstructions.Clear();
+        _edit = null; Zones.Clear(); Steps.Clear(); References.Clear(); Changes.Clear(); PreviewInstructions.Clear(); PlacementFacts.Clear();
+        if (clearCaves)
+        {
+            _updatingCaves = true;
+            _selectedCave = CaveOption.Automatic; _cavesScanned = false;
+            Replace(CaveOptions, new[] { CaveOption.Automatic }); Raise(nameof(SelectedCave)); Raise(nameof(CaveStatus));
+            _updatingCaves = false;
+        }
         RefreshAnalysis(); Raise(nameof(PayloadSummary));
         if (HasDocument && !IsBusy) Status = "Edit changed · analyze to refresh the preview";
     }
@@ -267,7 +342,9 @@ public sealed class WorkbenchViewModel : Observable
     {
         foreach (string property in new[] { nameof(Verdict), nameof(VerdictDetail), nameof(ZoneCount), nameof(ReferenceCount), nameof(AffectedSize), nameof(AvailablePadding),
             nameof(ChangedBytes), nameof(AbsorptionSequence), nameof(AnalysisCaption), nameof(ChangeCaption), nameof(Report), nameof(HasAnalysis), nameof(NoAnalysis), nameof(HasPreview), nameof(NoPreview), nameof(CanExport),
-            nameof(PlanTitle), nameof(PlanHint), nameof(HasDisplacement), nameof(SummaryLocation), nameof(SummaryImpact), nameof(SummaryValidation), nameof(SummaryReferences), nameof(PayloadSummary) }) Raise(property);
+            nameof(PlanTitle), nameof(PlanHint), nameof(HasDisplacement), nameof(HasPlacement), nameof(SummaryLocation), nameof(SummaryImpact), nameof(SummaryValidation), nameof(SummaryReferences), nameof(PayloadSummary),
+            nameof(Metric1), nameof(Metric2), nameof(Metric3), nameof(Metric4), nameof(Metric1Label), nameof(Metric2Label), nameof(Metric3Label), nameof(Metric4Label),
+            nameof(EmptyPlanHint), nameof(SummaryHeading), nameof(SectionCount), nameof(ImageEntryDisplay) }) Raise(property);
     }
     private void RaiseDocument()
     {

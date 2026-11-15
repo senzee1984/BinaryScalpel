@@ -118,7 +118,7 @@ public partial class MainWindow : Window
         try
         {
             uint rva = _vm.IsInPlace ? Services.WorkbenchService.ParseAddress(_vm.Address, _vm.AddressKind, _vm.Document) : _vm.Document.Analyzer.GetEntryPointRva();
-            var editor = new PicEditorWindow(_vm.Document, (Services.InsertionMethod)_vm.Method, rva, _vm.AssemblySource);
+            var editor = new PicEditorWindow(_vm.Document, (Services.InsertionMethod)_vm.Method, rva, _vm.AssemblySource, _vm.SectionName, _vm.SelectedCaveRva);
             if (await editor.ShowDialog<bool>(this)) { _vm.AssemblySource = editor.Source; _vm.PayloadKind = 3; }
         }
         catch (Exception ex) { _vm.ShowError(ex.Message); }
@@ -130,6 +130,7 @@ public partial class MainWindow : Window
     private void UseSelected(object? sender, RoutedEventArgs e) => _vm.UseSelected();
     private void UseInstruction(object? sender, TappedEventArgs e) => _vm.UseSelected();
     private async void Analyze(object? sender, RoutedEventArgs e) => await _vm.AnalyzeAsync();
+    private async void FindCaves(object? sender, RoutedEventArgs e) => await _vm.FindCavesAsync();
     private void Cancel(object? sender, RoutedEventArgs e) => _vm.Cancel();
     private void DismissError(object? sender, RoutedEventArgs e) => _vm.DismissError();
     private async void JumpToAddress(object? sender, RoutedEventArgs e) => await _vm.JumpAsync();

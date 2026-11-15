@@ -8,21 +8,33 @@ using BinaryScalpel.Models;
 namespace BinaryScalpel.Desktop.Services;
 
 public enum InsertionMethod { InPlace, NewSection, CodeCave }
-public sealed record Placement(uint Rva, uint Offset, int Capacity, string Section);
+public sealed record Placement(uint Rva, uint Offset, int Capacity, string Section)
+{
+    public string Label => $"{Section} · 0x{Rva:X8} · {Capacity:N0} B";
+}
 
-/// <summary>Entry-point demo methods. Existing instructions are never relocated.</summary>
+/// <summary>Methods 1 and 2. Existing instructions are never relocated.</summary>
 public static class PlacementService
 {
-    public static Placement Locate(BinaryDocument document, InsertionMethod method, int payloadSize, CancellationToken token)
+    private static void ValidateImage(BinaryDocument document)
     {
-        token.ThrowIfCancellationRequested();
         if (!WorkbenchService.SupportsInsertion(document)) throw new NotSupportedException("Editing requires a native AMD64 image.");
         var pe = document.Analyzer;
         if (((ushort)pe.PeFile.FileHeader.Characteristics & 0x2000) != 0 || pe.IsGuiApplication() == false && pe.GetSubsystemName() != "Windows Console")
             throw new NotSupportedException("The auxiliary methods support native Windows EXEs only.");
         uint ep = pe.GetEntryPointRva();
         if (ep == 0 || pe.GetSectionForRva(ep)?.IsExecutable != true)
-            throw new InvalidOperationException("The demo methods require an executable original entry point.");
+            throw new InvalidOperationException("Methods 1 and 2 require an executable original entry point.");
+    }
+
+    public static string DefaultSectionName(BinaryDocument document) =>
+        Enumerable.Range(0, 100).Select(i => i == 0 ? ".bsc" : $".bsc{i}").First(n => document.Analyzer.GetSection(n) is null);
+
+    public static Placement Locate(BinaryDocument document, InsertionMethod method, int payloadSize, CancellationToken token,
+        string? sectionName = null, uint? caveRva = null)
+    {
+        token.ThrowIfCancellationRequested(); ValidateImage(document);
+        var pe = document.Analyzer;
         int needed = checked(payloadSize + 5); // rel32 jump back to the original entry point
         if (method == InsertionMethod.NewSection)
         {
@@ -31,10 +43,27 @@ public static class PlacementService
                 throw new InvalidOperationException("This image has an unsupported section alignment.");
             uint end = pe.Sections.Max(s => checked(s.Rva + Math.Max(s.VirtualSize, s.RawSize)));
             uint rva = Align(Math.Max(end, header.SizeOfImage), header.SectionAlignment);
-            string name = Enumerable.Range(0, 100).Select(i => i == 0 ? ".bsc" : $".bsc{i}").First(n => pe.GetSection(n) is null);
+            string name = sectionName ?? DefaultSectionName(document);
+            if (name.Length is < 1 or > 8 || name.Any(c => c < '!' || c > '~' || c == '/'))
+                throw new InvalidOperationException("Section name must contain 1–8 printable ASCII characters, without spaces or '/'.");
+            if (pe.GetSection(name) is not null) throw new InvalidOperationException($"Section '{name}' already exists. Choose another name.");
             return new(rva, Align(checked((uint)pe.RawData.Length), header.FileAlignment), needed, name);
         }
         if (method != InsertionMethod.CodeCave) throw new ArgumentException("Choose a placement method.");
+        return ChooseCave(FindCaves(document, payloadSize, token), needed, caveRva);
+    }
+
+    private static Placement ChooseCave(IReadOnlyList<Placement> caves, int needed, uint? rva) =>
+        (rva is null ? caves.FirstOrDefault() : caves.FirstOrDefault(c => c.Rva == rva)) ??
+        throw new InvalidOperationException(rva is null
+            ? $"No eligible executable cave can hold {needed:N0} bytes (payload + 5-byte return jump). Try New section or a smaller payload."
+            : $"The selected cave at 0x{rva:X8} is not eligible for {needed:N0} bytes. Find candidates again or choose Automatic.");
+
+    public static IReadOnlyList<Placement> FindCaves(BinaryDocument document, int payloadSize, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested(); ValidateImage(document);
+        var pe = document.Analyzer;
+        uint ep = pe.GetEntryPointRva(); int needed = checked(payloadSize + 5);
         // Use the instruction-aware scanner, never the raw run-of-zero heuristic.
         ImpactAnalysis scan;
         lock (document.AnalysisLock) scan = document.Engine.Analyze(ep, 1, cancellationToken: token);
@@ -47,28 +76,57 @@ public static class PlacementService
                 candidates[^1] = (candidates[^1].Rva, checked(candidates[^1].Size + region.Size));
             else candidates.Add(region);
         }
-        foreach (var region in candidates.OrderByDescending(p => p.Size))
+        // Exclude occupied ranges from the entire advertised capacity, not only the requested prefix.
+        var excluded = functions.Select(f => ((ulong)f.StartRva, (ulong)f.EndRva))
+            .Concat(pe.PeFile.OptionalHeader.DataDirectories.Where((d, i) => i != 4 && d.VirtualAddress != 0 && d.Size != 0)
+                .Select(d => ((ulong)d.VirtualAddress, (ulong)d.VirtualAddress + d.Size)))
+            .Append(((ulong)ep, (ulong)ep + 1)).OrderBy(r => r.Item1).ToList();
+        ulong limit = Math.Min((ulong)text.Rva + text.RawSize, pe.PeFile.OptionalHeader.SizeOfImage);
+        foreach (var other in pe.Sections.Where(s => s.Rva > text.Rva)) limit = Math.Min(limit, other.Rva);
+        var result = new List<Placement>();
+        foreach (var region in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if (region.Size < needed || region.Rva <= ep && (ulong)ep < (ulong)region.Rva + (uint)needed) continue;
-            uint? offset = pe.RvaToOffset(region.Rva);
-            if (offset is null || (ulong)offset + (uint)needed > (ulong)pe.RawData.Length) continue;
-            if (functions.Any(f => region.Rva < f.EndRva && (ulong)region.Rva + (uint)needed > f.StartRva)) continue;
-            if (pe.PeFile.OptionalHeader.DataDirectories.Where((_, i) => i != 4).Any(d => d.VirtualAddress != 0 &&
-                region.Rva < (ulong)d.VirtualAddress + d.Size && (ulong)region.Rva + (uint)needed > d.VirtualAddress)) continue;
-            bool padding = true;
-            foreach (byte b in pe.RawData.AsSpan((int)offset.Value, needed)) if (b is not (0 or 0xCC)) { padding = false; break; }
-            if (padding) return new(region.Rva, offset.Value, region.Size, text.Name);
+            ulong cursor = region.Rva, end = Math.Min((ulong)region.Rva + (uint)region.Size, limit);
+            foreach (var (start, stop) in excluded)
+            {
+                if (stop <= cursor) continue;
+                if (start >= end) break;
+                AddRuns(cursor, Math.Min(start, end)); cursor = Math.Max(cursor, stop);
+                if (cursor >= end) break;
+            }
+            AddRuns(cursor, end);
         }
-        throw new InvalidOperationException($"No eligible executable cave can hold {needed:N0} bytes (payload + 5-byte return jump). Try New section or a smaller payload.");
+        return result.OrderByDescending(c => c.Capacity).ThenBy(c => c.Rva).ToArray();
+
+        void AddRuns(ulong start, ulong end)
+        {
+            if (end <= start || end - start < (uint)needed) return;
+            uint? offset = pe.RvaToOffset((uint)start);
+            if (offset is null) return;
+            int length = checked((int)Math.Min(end - start, (ulong)pe.RawData.Length - offset.Value));
+            int run = -1;
+            for (int i = 0; i <= length; i++)
+            {
+                if ((i & 0xFFF) == 0) token.ThrowIfCancellationRequested();
+                if (i < length && pe.RawData[(int)offset.Value + i] is 0 or 0xCC) { if (run < 0) run = i; }
+                else if (run >= 0)
+                {
+                    if (i - run >= needed) result.Add(new(checked((uint)start + (uint)run), offset.Value + (uint)run, i - run, text.Name));
+                    run = -1;
+                }
+            }
+        }
     }
 
     public static PreparedEdit Prepare(BinaryDocument document, InsertionMethod method, byte[] payload, string kind,
-        IProgress<string> progress, CancellationToken token)
+        IProgress<string> progress, CancellationToken token, string? sectionName = null, uint? caveRva = null)
     {
         if (payload.Length is <= 0 or > 16 * 1024 * 1024) throw new ArgumentException("Payload size is out of range.");
         progress.Report("Finding payload placement…");
-        var location = Locate(document, method, payload.Length, token);
+        var caves = method == InsertionMethod.CodeCave ? FindCaves(document, payload.Length, token) : [];
+        var location = method == InsertionMethod.CodeCave ? ChooseCave(caves, payload.Length + 5, caveRva) :
+            Locate(document, method, payload.Length, token, sectionName);
         var pe = document.Analyzer; byte[] original = pe.RawData;
         int nt = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(original.AsSpan(0x3c)));
         int opt = nt + 24;
@@ -137,12 +195,17 @@ public static class PlacementService
         NarrativeStep[] steps = [new("01", "Place the payload", $"{payload.Length:N0} bytes at RVA 0x{location.Rva:X8} in {location.Section}. " + (method == InsertionMethod.NewSection ? "A read/execute section is appended." : "Existing executable padding is reused; cave discovery remains heuristic.")),
             new("02", "Continue at the original entry", $"Entry point → payload → direct jump to 0x{pe.GetEntryPointRva():X8}. The payload must restore its state and fall through; do not end it with RET."),
             new("03", "Verify the candidate", "Payload, entry point and section layout checked. Existing code does not move. Changes remain in memory until export."),
-            new("04", "Runtime scope", "Startup demo for native EXEs. TLS callbacks run before the entry point. Signatures are not renewed; payload unwinding and arbitrary interior hooks are not supported.")];
+            new("04", "Runtime scope", "Startup insertion for native EXEs. TLS callbacks run before the entry point. Signatures are not renewed; payload unwinding and arbitrary interior hooks are not supported.")];
         var analysis = new ImpactAnalysis { InsertionRva = location.Rva, InsertionSize = payload.Length, AffectedRangeStart = location.Rva,
             AffectedRangeEnd = checked(location.Rva + (uint)size), AvailablePadding = method == InsertionMethod.CodeCave ? location.Capacity : 0 };
-        string report = $"BINARYSCALPEL · {label.ToUpperInvariant()} REPORT\nVersion: {BuildIdentity.Version}\nFile: {document.Path}\nSource SHA-256: {document.Sha256}\nPayload: {kind}, {payload.Length} bytes\nPayload SHA-256: {Convert.ToHexString(SHA256.HashData(payload))}\n" +
+        string placementReport = $"Method: {(method == InsertionMethod.NewSection ? 1 : 2)}\nSection: {location.Section}\nPayload RVA: 0x{location.Rva:X8}\nFile offset: 0x{location.Offset:X8}\nRequired space: {size:N0} bytes (payload + return jump)\n" +
+            $"Original entry point: 0x{pe.GetEntryPointRva():X8}\nNew entry point: 0x{location.Rva:X8}\nFile growth: {output.Length - original.Length:N0} bytes\n" +
+            (method == InsertionMethod.NewSection ? $"Section raw allocation: {reparsed.GetSection(location.Section)!.RawSize:N0} bytes\nSection permissions: R-X\n" :
+                $"Eligible candidates: {caves.Count}\nSelected capacity: {location.Capacity:N0} bytes\nRemaining capacity: {location.Capacity - size:N0} bytes\n" + string.Join("\n", caves.Select(c => $"Candidate {c.Label} · offset 0x{c.Offset:X8}")) + "\n");
+        string report = $"BINARYSCALPEL · {label.ToUpperInvariant()} REPORT\nVersion: {BuildIdentity.Version}\nFile: {document.Path}\nSource SHA-256: {document.Sha256}\nPayload: {kind}, {payload.Length} bytes\nPayload SHA-256: {Convert.ToHexString(SHA256.HashData(payload))}\n" + placementReport +
             string.Join("\n\n", steps.Select(s => $"{s.Number} {s.Title}\n{s.Detail}")) + $"\nOutput SHA-256: {Convert.ToHexString(SHA256.HashData(output))}\n";
-        return new(document, analysis, (byte[])payload.Clone(), output, report, steps, [], [], changes, changed, kind) { Method = method };
+        return new(document, analysis, (byte[])payload.Clone(), output, report, steps, [], [], changes, changed, kind)
+        { Method = method, Placement = location, CaveCandidates = caves, SectionRawSize = reparsed.GetSection(location.Section)!.RawSize };
     }
 
     private static uint Align(uint value, uint alignment)

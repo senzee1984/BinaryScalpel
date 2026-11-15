@@ -9,14 +9,14 @@ public sealed record ImportedApi(string Dll, string Name, uint IatRva, string Sy
 public static class PicAssembler
 {
     public static async Task<(byte[] Bytes, uint Rva)> CompileForEditAsync(BinaryDocument document, string source,
-        InsertionMethod method, uint insertion, CancellationToken token)
+        InsertionMethod method, uint insertion, CancellationToken token, string? sectionName = null, uint? caveRva = null)
     {
         uint origin = method == InsertionMethod.InPlace ? insertion : 0;
         for (int pass = 0; pass < 4; pass++)
         {
             byte[] bytes = await AssembleAsync(document, source, origin, token);
             uint target = method == InsertionMethod.InPlace ? insertion :
-                await Task.Run(() => PlacementService.Locate(document, method, bytes.Length, token).Rva, token);
+                await Task.Run(() => PlacementService.Locate(document, method, bytes.Length, token, sectionName, caveRva).Rva, token);
             if (target == origin) return (bytes, origin);
             origin = target;
         }

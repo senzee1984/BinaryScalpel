@@ -33,3 +33,9 @@ public sealed record NarrativeStep(string Number, string Title, string Detail);
 public sealed record ZoneRow(string Number, string Range, string Shift, string Absorbed, string Remaining,
     string Explanation, double Fraction, uint Rva);
 public sealed record ActivityRow(string Time, string Title, string Detail);
+public sealed record FactRow(string Label, string Value);
+public sealed record CaveOption(Services.Placement? Placement)
+{
+    public static CaveOption Automatic { get; } = new((Services.Placement?)null);
+    public string Label => Placement?.Label ?? "Automatic · largest eligible";
+}

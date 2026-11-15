@@ -22,6 +22,9 @@ public sealed record PreparedEdit(BinaryDocument Document, ImpactAnalysis Analys
     IReadOnlyList<ReferenceRow> References, IReadOnlyList<ChangeRow> Changes, int ChangedBytes, string PayloadKind)
 {
     public InsertionMethod Method { get; init; }
+    public Placement? Placement { get; init; }
+    public IReadOnlyList<Placement> CaveCandidates { get; init; } = [];
+    public uint SectionRawSize { get; init; }
     public string MethodLabel => Method switch { InsertionMethod.NewSection => "New section", InsertionMethod.CodeCave => "Code cave", _ => "Segmented absorption" };
 }
 

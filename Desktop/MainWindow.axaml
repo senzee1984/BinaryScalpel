@@ -139,7 +139,7 @@
                 <Grid>
                   <StackPanel IsVisible="{Binding NoAnalysis}" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
                     <TextBlock Text="Every byte needs somewhere to go." FontSize="22" TextWrapping="Wrap"/>
-                    <TextBlock Text="Choose a location and payload, then analyze. The displacement zones and reference repairs will appear here." Classes="muted" TextWrapping="Wrap" LineHeight="24"/>
+                    <TextBlock Text="{Binding EmptyPlanHint}" Classes="muted" TextWrapping="Wrap" LineHeight="24"/>
                   </StackPanel>
                   <Grid IsVisible="{Binding HasAnalysis}" RowDefinitions="Auto,*">
                     <Grid ColumnDefinitions="*,Auto" Margin="22,20,22,12">
@@ -153,6 +153,9 @@
                             <Border Background="{DynamicResource CodeBrush}" CornerRadius="9" Padding="18,16">
                               <StackPanel Spacing="10"><TextBlock Text="EXECUTION / DISPLACEMENT" Classes="eyebrow"/><TextBlock Text="{Binding AbsorptionSequence}" Classes="mono accent" FontSize="18" TextWrapping="Wrap"/><TextBlock Text="{Binding PlanHint}" Classes="muted" FontSize="11" TextWrapping="Wrap"/></StackPanel>
                             </Border>
+                            <ItemsControl ItemsSource="{Binding PlacementFacts}" IsVisible="{Binding HasPlacement}"><ItemsControl.ItemTemplate><DataTemplate>
+                              <Grid ColumnDefinitions="200,*" Margin="0,0,0,16"><TextBlock Text="{Binding Label}" Classes="muted"/><SelectableTextBlock Grid.Column="1" Text="{Binding Value}" Classes="mono" TextWrapping="Wrap"/></Grid>
+                            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                             <ItemsControl ItemsSource="{Binding Zones}"><ItemsControl.ItemTemplate><DataTemplate>
                               <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18">
                                 <Grid ColumnDefinitions="38,*" RowDefinitions="Auto,Auto,Auto">
@@ -167,7 +170,7 @@
                           </StackPanel>
                         </ScrollViewer>
                       </TabItem>
-                      <TabItem Header="Reference repairs">
+                      <TabItem Header="Reference repairs" IsVisible="{Binding HasDisplacement}">
                         <Grid RowDefinitions="Auto,30,*" Margin="14,4,14,12">
                           <TextBox Text="{Binding ReferenceSearch}" Watermark="Filter by reference type or address…" Margin="0,0,0,12"/>
                           <Grid Grid.Row="1" ColumnDefinitions="*,108,108,108,42"><TextBlock Text="TYPE" Classes="eyebrow"/><TextBlock Grid.Column="1" Text="LOCATION" Classes="eyebrow"/><TextBlock Grid.Column="2" Text="OLD TARGET" Classes="eyebrow"/><TextBlock Grid.Column="3" Text="NEW TARGET" Classes="eyebrow"/><TextBlock Grid.Column="4" Text="Δ" Classes="eyebrow"/></Grid>
@@ -203,7 +206,7 @@
                         <StackPanel Spacing="22">
                           <StackPanel Spacing="7"><TextBlock Text="RESULT" Classes="eyebrow"/><TextBlock Text="{Binding Verdict}" FontSize="22" FontWeight="SemiBold"/><TextBlock Text="{Binding SummaryValidation}" Classes="muted" TextWrapping="Wrap"/></StackPanel>
                           <Border Background="{DynamicResource CodeBrush}" CornerRadius="8" Padding="18"><StackPanel Spacing="10"><TextBlock Text="{Binding PlanTitle}" FontSize="16"/><SelectableTextBlock Text="{Binding SummaryLocation}" Classes="mono accent"/><TextBlock Text="{Binding SummaryImpact}" Classes="muted" TextWrapping="Wrap"/></StackPanel></Border>
-                          <StackPanel Spacing="8"><TextBlock Text="REFERENCE SUMMARY · TOP TYPES" Classes="eyebrow"/><TextBlock Text="{Binding SummaryReferences}" Classes="muted" LineHeight="24"/></StackPanel>
+                          <StackPanel Spacing="8"><TextBlock Text="{Binding SummaryHeading}" Classes="eyebrow"/><TextBlock Text="{Binding SummaryReferences}" Classes="muted" LineHeight="24"/></StackPanel>
                           <StackPanel Orientation="Horizontal" Spacing="12"><Button Content="Inspect changes  ↗" Click="ShowPlan" Classes="ghost"/><Button Content="Save full report  ↓" Click="SaveReport" Classes="ghost" IsEnabled="{Binding HasAnalysis}"/></StackPanel>
                           <TextBlock Text="All addresses and repair records are included in the saved report." Classes="quiet" FontSize="11" TextWrapping="Wrap"/>
                         </StackPanel>
@@ -223,7 +226,7 @@
                   <Grid Grid.Row="1" ColumnDefinitions="*,*,*">
                     <StackPanel Spacing="6"><TextBlock Text="TOOLCHAIN" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Compiler}" FontSize="12"/></StackPanel>
                     <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="IMAGE BASE" Classes="eyebrow" FontSize="9"/><SelectableTextBlock Text="{Binding ImageBase}" Classes="mono"/></StackPanel>
-                    <StackPanel Grid.Column="2" Spacing="6"><TextBlock Text="ENTRY POINT · RVA" Classes="eyebrow" FontSize="9"/><SelectableTextBlock Text="{Binding EntryPoint}" Classes="mono"/></StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="6"><TextBlock Text="ENTRY POINT · RVA" Classes="eyebrow" FontSize="9"/><SelectableTextBlock Text="{Binding ImageEntryDisplay}" Classes="mono" FontSize="11" TextWrapping="Wrap"/></StackPanel>
                   </Grid>
                   <Grid Grid.Row="2" ColumnDefinitions="64,*,Auto">
                     <TextBlock Text="SHA-256" Classes="quiet" FontSize="10" VerticalAlignment="Center"/>
@@ -259,11 +262,21 @@
                       <TextBlock Text="{Binding PayloadSummary}" Classes="mono accent" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Border Height="1" Background="{DynamicResource LineBrush}"/>
+                    <StackPanel IsVisible="{Binding IsNewSection}" IsEnabled="{Binding CanInteract}" Spacing="8">
+                      <TextBlock Text="Section name"/><TextBox Name="SectionNameBox" Text="{Binding SectionName}" MaxLength="8" Classes="mono" Watermark=".bsc"/>
+                      <TextBlock Text="1–8 ASCII characters · permissions R-X" Classes="quiet" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel IsVisible="{Binding IsCodeCave}" IsEnabled="{Binding CanInteract}" Spacing="8">
+                      <TextBlock Text="Code cave candidate"/>
+                      <ComboBox Name="CaveSelector" ItemsSource="{Binding CaveOptions}" SelectedItem="{Binding SelectedCave}"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" FontSize="11" TextWrapping="Wrap"/></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                      <Button Content="Find candidates" Click="FindCaves" IsEnabled="{Binding CanAnalyze}"/>
+                      <TextBlock Text="{Binding CaveStatus}" Classes="quiet" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
                     <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" IsVisible="{Binding HasAnalysis}">
-                      <StackPanel Spacing="6"><TextBlock Text="SHIFT ZONES" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding ZoneCount}" FontSize="24"/></StackPanel>
-                      <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="REF. REPAIRS" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding ReferenceCount}" FontSize="24"/></StackPanel>
-                      <StackPanel Grid.Row="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="AFFECTED CODE" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding AffectedSize}" FontSize="15"/></StackPanel>
-                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="PADDING FOUND" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding AvailablePadding}" FontSize="15"/></StackPanel>
+                      <StackPanel Spacing="6"><TextBlock Text="{Binding Metric1Label}" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Metric1}" FontSize="18"/></StackPanel>
+                      <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="{Binding Metric2Label}" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Metric2}" FontSize="18"/></StackPanel>
+                      <StackPanel Grid.Row="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="{Binding Metric3Label}" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Metric3}" FontSize="15"/></StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="{Binding Metric4Label}" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Metric4}" FontSize="15"/></StackPanel>
                     </Grid>
                     <StackPanel Spacing="8"><TextBlock Text="{Binding Verdict}" FontWeight="SemiBold"/><TextBlock Text="{Binding VerdictDetail}" Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
                     <TextBlock Text="{Binding Warnings}" IsVisible="{Binding HasWarnings}" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="19"/>

@@ -73,10 +73,12 @@ Addresses are hexadecimal. The location field explicitly selects RVA, VA, or fil
 | Method | Placement and execution | Scope |
 | --- | --- | --- |
 | **In-place · Method 3** | Creates space at the selected instruction by absorbing displacement into padding. Repairs affected branches, RIP-relative operands, and supported PE metadata. | Main workflow. Existing section placement, permissions, and file length remain unchanged. |
-| **New section · Demo** | Appends a read/execute code section; the entry point runs the payload and a direct jump returns to the original entry. | Native Windows EXEs. Requires a free, zero-filled section-header slot; no header expansion. |
-| **Code cave · Demo** | Reuses eligible executable padding; the entry point runs the payload and a direct jump returns to the original entry. | Native Windows EXEs. Requires one contiguous cave large enough for the payload plus a 5-byte return jump. |
+| **New section · Method 1** | Appends a read/execute code section with a configurable name; the entry point runs the payload and a direct jump returns to the original entry. | Native Windows EXEs. Requires a free, zero-filled section-header slot; no header expansion. |
+| **Code cave · Method 2** | Reuses a selected executable cave; the entry point runs the payload and a direct jump returns to the original entry. | Native Windows EXEs. Requires one contiguous cave large enough for the payload plus a 5-byte return jump. |
 
-The two demo methods do not relocate existing instructions or provide arbitrary interior-function hooks. Code-cave discovery uses the instruction-aware padding scanner, excludes known function ranges and data directories, and accepts only zero/`CC` bytes. It remains heuristic. A section's virtual size may grow within its existing raw allocation when a tail cave is used.
+Methods 1 and 2 do not relocate existing instructions or provide arbitrary interior-function hooks. Code-cave discovery uses the instruction-aware padding scanner, excludes known function ranges and data directories, and accepts only zero/`CC` bytes. It remains heuristic. A section's virtual size may grow within its existing raw allocation when a tail cave is used.
+
+For Method 1, enter a unique **Section name** of 1–8 printable ASCII characters. The plan shows its RVA, file offset, raw allocation, file growth, and entry-point change. For Method 2, use **Find candidates** to list eligible caves by section, RVA, and capacity, then choose one or leave **Automatic** selected to use the largest. The plan shows the candidate count, selected capacity, required space, and remaining bytes. Changing the payload clears the candidate selection and requires fresh analysis.
 
 For in-place insertion exactly at the original entry point, the entry point remains at the new bytes. Existing direct branches to that address follow the moved original instruction and bypass the inserted bytes. Inserting elsewhere updates the entry point only if its original instruction moves.
 
@@ -128,7 +130,7 @@ The optional Python comparison requires `pefile`, `capstone`, and `keystone-engi
 - In-place insertion blocks overflowing short branches, moved relocation storage, and unresolved affected relative switch tables; it does not automatically expand short jumps.
 - Supported repairs include direct relative branches, RIP-relative operands, relocation-backed pointers, `.pdata` boundaries, supported unwind handlers, exports, TLS callbacks, CFG tables, and code-backed jump tables. Discovery is not complete for every compiler or binary.
 - Full MSVC C++ exception metadata, RTTI, packed/obfuscated images, and arbitrary compiler conventions are not comprehensively handled.
-- The in-place engine repairs CFG entries and clears CFG flags, matching the research prototype. Demo placement methods preserve existing CFG metadata.
+- The in-place engine repairs CFG entries and clears CFG flags, matching the research prototype. Methods 1 and 2 preserve existing CFG metadata.
 - TLS callbacks execute before the entry point. New startup code is not an earlier initialization hook.
 - Modifying an image invalidates its Authenticode signature. Signatures are not renewed. Static verification and generated runtime fixtures do not establish correctness for every input program.
 
