@@ -43,13 +43,13 @@ dotnet run --project Desktop/BinaryScalpel.Desktop.csproj -c Release -- --file C
 
 Use `--light` for the daylight theme. The chosen theme is remembered in `%LOCALAPPDATA%/BinaryScalpel/desktop.json`.
 
-### Publish a portable Windows build
+### Publish a framework-dependent single-file Windows build
 
 ~~~powershell
-dotnet publish Desktop/BinaryScalpel.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/windows-x64
+dotnet publish Desktop/BinaryScalpel.Desktop.csproj -c Release -p:PublishProfile=FolderProfile
 ~~~
 
-Run `BinaryScalpel.Desktop.exe` from the published directory. Distribute the **whole directory**, including Avalonia's native libraries and the optional `tools` folder. No Python runtime is needed.
+The output is `pub/BinaryScalpel.Desktop.exe` at the repository root. It is a Windows x64 single-file build and **does not embed the .NET runtime**; the target machine needs the .NET 10 x64 runtime. Managed dependencies, Avalonia's native libraries, and NASM with its license (when installed before publishing) are bundled and extracted at startup. No Python runtime is needed.
 
 ## Workflow
 

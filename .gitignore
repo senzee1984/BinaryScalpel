@@ -34,6 +34,7 @@ bld/
 
 # Build artifacts
 artifacts/
+/pub/
 Tools/nasm/
 *.dll
 *.exe
