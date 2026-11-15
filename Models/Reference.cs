@@ -23,8 +23,10 @@ public class Reference
     /// <summary>Size of reference value (1, 4, or 8 bytes)</summary>
     public int RefSize { get; init; }
 
+    public uint AuxRva { get; init; }
+
     public Reference(RefType refType, uint locationRva, uint targetRva,
-                     int instructionSize, int refOffset, int refSize)
+                     int instructionSize, int refOffset, int refSize, uint auxRva = 0)
     {
         RefType = refType;
         LocationRva = locationRva;
@@ -32,6 +34,7 @@ public class Reference
         InstructionSize = instructionSize;
         RefOffset = refOffset;
         RefSize = refSize;
+        AuxRva = auxRva;
     }
 
     public override string ToString()
@@ -126,9 +129,14 @@ public class ImpactAnalysis
     // Short jumps that need expansion
     public List<Reference> ShortJumpsNeedingExpansion { get; init; } = new();
     public int ChainReactionExtraBytes { get; init; }
+    public List<Reference> RefsToInsertionPoint { get; } = new();
+    public List<Reference> RelocsInMovedCode { get; } = new();
+    public List<(uint Rva, string Reason)> UnresolvedRelativeTables { get; } = new();
+    public int DuplicateClaimsSkipped { get; set; }
+    public int CodeRefsInDataSkipped { get; set; }
 
     // CFG info
-    public CfgInfo? CfgInfo { get; init; }
+    public CfgInfo? CfgInfo { get; set; }
 
     // Feasibility assessment
     public bool IsFeasible { get; set; } = true;

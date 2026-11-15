@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="BinaryScalpel.Desktop.PicEditorWindow"
+        Title="PIC editor — BinaryScalpel" Width="1020" Height="760" MinWidth="800" MinHeight="600" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="24">
+    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,18">
+      <StackPanel Spacing="6"><TextBlock Text="Write. Assemble. Preview." FontSize="24" FontWeight="SemiBold"/><TextBlock Text="NASM x64 · local compilation · source is never executed" Classes="muted"/></StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"><Button Name="AlignedButton" Content="Aligned template" Click="AlignedTemplate"/><Button Name="MessageButton" Content="MessageBox template" Click="MessageTemplate"/></StackPanel>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,14,260">
+      <TextBox Name="SourceBox" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" Classes="mono" FontSize="13" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" TextChanged="SourceChanged"/>
+      <Border Grid.Column="2" Classes="panel" Padding="16">
+        <Grid RowDefinitions="Auto,Auto,*"><TextBlock Text="AVAILABLE IMPORTS" Classes="eyebrow"/><TextBlock Grid.Row="1" Text="IAT symbols are refreshed from the current image at assembly time." Classes="muted" FontSize="11" TextWrapping="Wrap" Margin="0,10,0,14"/>
+          <ListBox Grid.Row="2" Name="ImportList"><ListBox.ItemTemplate><DataTemplate><StackPanel Spacing="4" Margin="0,0,0,9"><SelectableTextBlock Text="{Binding Symbol}" Classes="mono accent" FontSize="11"/><TextBlock Text="{Binding Dll}" Classes="quiet" FontSize="10"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+    <TextBox Grid.Row="2" Name="CompileStatus" IsReadOnly="True" TextWrapping="Wrap" MinHeight="65" MaxHeight="140" Margin="0,14,0,14" Text="Choose a template or write assembly. Compile to check bytes and diagnostics."/>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto"><TextBlock Text="Fall through to resume original code. Do not end with RET." Classes="quiet" FontSize="11" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" Name="CompileButton" Content="Compile / check" Click="Compile" Margin="8,0"/>
+      <Button Grid.Column="2" Content="Cancel" Click="CancelEdit" Margin="0,0,8,0"/>
+      <Button Grid.Column="3" Name="UseButton" Content="Use assembly" Classes="primary" Click="UseAssembly"/>
+    </Grid>
+  </Grid>
+</Window>

@@ -14,7 +14,7 @@ namespace BinaryScalpel.Core;
 /// Analyzes PE files for structure and reference collection.
 /// Uses AsmResolver for PE parsing.
 /// </summary>
-public class PeAnalyzer
+public partial class PeAnalyzer
 {
     private readonly PEFile _peFile;
     private readonly IPEImage _peImage;
@@ -24,9 +24,11 @@ public class PeAnalyzer
     public ulong ImageBase { get; }
     public bool Is64Bit { get; }
 
-    public PeAnalyzer(string filePath)
+    public PeAnalyzer(string filePath) : this(File.ReadAllBytes(filePath)) { }
+
+    public PeAnalyzer(byte[] bytes)
     {
-        _rawData = File.ReadAllBytes(filePath);
+        _rawData = (byte[])bytes.Clone();
         _peFile = PEFile.FromBytes(_rawData);
         _peImage = PEImage.FromFile(_peFile);
 
@@ -50,6 +52,7 @@ public class PeAnalyzer
     }
 
     public byte[] RawData => _rawData;
+    public IReadOnlyCollection<SectionInfo> Sections => _sections.Values;
     public PEFile PeFile => _peFile;
     public IPEImage PeImage => _peImage;
 
@@ -128,13 +131,15 @@ public class PeAnalyzer
     /// </summary>
     public uint? RvaToOffset(uint rva)
     {
+        if (rva < _peFile.OptionalHeader.SizeOfHeaders && rva < _rawData.Length)
+            return rva;
         foreach (var section in _peFile.Sections)
         {
             uint sectionSize = Math.Max(section.GetPhysicalSize(), section.GetVirtualSize());
             if (rva >= section.Rva && rva < section.Rva + sectionSize)
             {
                 uint offsetInSection = rva - section.Rva;
-                if (offsetInSection < section.GetPhysicalSize())
+                if (offsetInSection < section.GetPhysicalSize() && section.Offset + offsetInSection < (ulong)_rawData.Length)
                     return (uint)section.Offset + offsetInSection;
                 return null;  // Beyond raw data
             }
@@ -535,11 +540,7 @@ public class PeAnalyzer
         // Collect CFG function table entries
         if (cfgInfo.FunctionTableRva != 0 && cfgInfo.FunctionCount > 0)
         {
-            int entrySize = 4;
-            if ((cfgInfo.GuardFlags & 0x10000000) != 0)
-            {
-                entrySize += (int)((cfgInfo.GuardFlags >> 28) & 0xF);
-            }
+            int entrySize = 4 + (int)((cfgInfo.GuardFlags >> 28) & 0xF);
 
             var tableOffset = RvaToOffset(cfgInfo.FunctionTableRva);
             if (tableOffset != null)

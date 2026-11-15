@@ -232,7 +232,7 @@ class Program
         {
             var cave = caves[i];
             string marker = i == 0 ? " <- LARGEST" : "";
-            Console.WriteLine($"  RVA: 0x{cave.Rva:08X} (File: 0x{cave.FileOffset:06X})  Size: {cave.Size,6}  Section: {cave.SectionName}{marker}");
+            Console.WriteLine($"  RVA: 0x{cave.Rva:X8} (File: 0x{cave.FileOffset:X6})  Size: {cave.Size,6}  Section: {cave.SectionName}{marker}");
         }
 
         Console.WriteLine($"\nTotal: {caves.Count} caves");
@@ -635,7 +635,7 @@ class Program
         if (text != null)
         {
             Console.WriteLine($".text Section Info:");
-            Console.WriteLine($"  RVA:          0x{text.Rva:08X}");
+            Console.WriteLine($"  RVA:          0x{text.Rva:X8}");
             Console.WriteLine($"  VirtualSize:  0x{text.VirtualSize:X} ({text.VirtualSize} bytes)");
             Console.WriteLine($"  RawSize:      0x{text.RawSize:X} ({text.RawSize} bytes)");
             Console.WriteLine($"  RawOffset:    0x{text.RawOffset:X}");
@@ -668,7 +668,7 @@ class Program
             if (analysis.UseSegmentedAbsorption)
             {
                 Console.WriteLine($"\nSEGMENTED ABSORPTION ({analysis.ShiftZones.Count} zones)");
-                Console.WriteLine("   Function-internal padding can absorb all inserted bytes.");
+                Console.WriteLine("   Internal padding is used first; the raw-section tail is the final absorber when needed.");
             }
             else
             {

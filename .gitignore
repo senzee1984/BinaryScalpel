@@ -33,6 +33,8 @@ bld/
 *.trx
 
 # Build artifacts
+artifacts/
+Tools/nasm/
 *.dll
 *.exe
 *.pdb

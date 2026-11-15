@@ -22,190 +22,104 @@ public class ImpactAnalyzer
     /// <summary>
     /// Analyze the full impact of inserting bytes at the given RVA.
     /// </summary>
-    public ImpactAnalysis Analyze(uint insertionRva, int insertionSize, bool debug = false)
+    public ImpactAnalysis Analyze(uint insertionRva, int insertionSize, bool debug = false,
+        CancellationToken cancellationToken = default, IProgress<string>? progress = null)
     {
-        var text = _analyzer.GetTextSection();
-        if (text == null)
-            throw new InvalidOperationException("Cannot find text section");
-
-        uint textStart = text.Rva;
-        uint textEnd = textStart + text.VirtualSize;
-
-        if (insertionRva < textStart || insertionRva >= textEnd)
-            throw new ArgumentException($"Insertion RVA 0x{insertionRva:X} not in text section");
-
-        // Check instruction boundary
-        var boundaryCheck = CheckInstructionBoundary(insertionRva);
-        if (!boundaryCheck.IsBoundary)
-        {
-            throw new InvalidOperationException(
-                $"Insertion point 0x{insertionRva:X} is in the middle of an instruction! " +
-                $"Suggested: 0x{boundaryCheck.SuggestedBefore:X} or 0x{boundaryCheck.SuggestedAfter:X}");
-        }
-
-        // Calculate affected range and strategy
-        var (affectedEndRva, totalPadding, paddingRegions, shiftZones, useSegmented) =
-            FindAffectedRangeEnd(insertionRva, insertionSize, text);
-
-        int trailingPadding = FindTrailingPadding(text);
-        bool needsExpansion = insertionSize > totalPadding;
-
-        // Collect code references - scan entire .text section but filter to only keep
-        // references where instruction OR target is at/after insertion point.
-        // This dramatically reduces memory usage for large executables while maintaining correctness.
-        var codeRefs = _disassembler.CollectCodeReferences(filterInsertionRva: insertionRva);
-        var (cfgRefs, cfgInfo) = _analyzer.CollectCfgReferences();
-        var pdataRefs = _analyzer.CollectPdataReferences();
-        var unwindRefs = _analyzer.CollectUnwindHandlerReferences();
-        var exportRefs = _analyzer.CollectExportReferences();
-        var tlsRefs = _analyzer.CollectTlsReferences();
-        var relocRefs = _analyzer.CollectRelocationReferences();
-        var jumpTableRefs = _disassembler.CollectJumpTableReferences(filterInsertionRva: insertionRva);
-        var funcPtrRefs = _disassembler.CollectFunctionPointerReferences(filterInsertionRva: insertionRva);
-        var vaPtrRefs = _disassembler.CollectVaPointerReferences();
-        var disp32Refs = _disassembler.CollectDisp32TextReferences();
-
-        if (debug)
-        {
-            Console.WriteLine($"[DEBUG] Total code references: {codeRefs.Count}");
-            Console.WriteLine($"[DEBUG] Shift zones: {shiftZones.Count}");
-            foreach (var zone in shiftZones)
-                Console.WriteLine($"  Zone: 0x{zone.StartRva:X} - 0x{zone.EndRva:X}, shift={zone.ShiftAmount}");
-        }
-
-        // Create analysis result
-        var analysis = new ImpactAnalysis
-        {
-            InsertionRva = insertionRva,
-            InsertionSize = insertionSize,
-            AffectedRangeStart = insertionRva,
-            AffectedRangeEnd = affectedEndRva,
-            AvailablePadding = totalPadding,
-            NeedsSectionExpansion = needsExpansion,
-            PaddingRegions = paddingRegions,
-            TrailingPadding = trailingPadding,
-            ShiftZones = shiftZones,
-            UseSegmentedAbsorption = useSegmented,
-            CfgInfo = cfgInfo
+        if (!_analyzer.Is64Bit || (ushort)_analyzer.PeFile.FileHeader.Machine != 0x8664)
+            throw new NotSupportedException("Insertion supports native AMD64 PE images only.");
+        if (insertionSize <= 0) throw new ArgumentOutOfRangeException(nameof(insertionSize), "Insertion size must be positive.");
+        var text = _analyzer.GetTextSection() ?? throw new InvalidOperationException("No executable section found.");
+        if (insertionRva < text.Rva || insertionRva >= (long)text.Rva + text.VirtualSize)
+            throw new ArgumentException($"RVA 0x{insertionRva:X} is outside the code section.");
+        var boundary = CheckInstructionBoundary(insertionRva);
+        if (!boundary.IsBoundary)
+            throw new InvalidOperationException($"RVA 0x{insertionRva:X} splits an instruction. Choose 0x{boundary.SuggestedBefore:X} or 0x{boundary.SuggestedAfter:X}.");
+        progress?.Report("Finding padding and planning displacement zones…");
+        cancellationToken.ThrowIfCancellationRequested();
+        var (end, padding, regions, zones, segmented) = FindAffectedRangeEnd(insertionRva, insertionSize, text);
+        var analysis = new ImpactAnalysis {
+            InsertionRva = insertionRva, InsertionSize = insertionSize,
+            AffectedRangeStart = insertionRva, AffectedRangeEnd = end,
+            AvailablePadding = padding, NeedsSectionExpansion = insertionSize > padding,
+            PaddingRegions = regions, TrailingPadding = Math.Max(0, (int)text.RawSize - (int)text.VirtualSize),
+            ShiftZones = zones, UseSegmentedAbsorption = segmented
         };
-
-        // Categorize references
-        var tlsCallbackLocations = new HashSet<uint>();
-        foreach (var r in tlsRefs)
-            tlsCallbackLocations.Add(r.LocationRva);
-
-        foreach (var r in codeRefs)
+        int Shift(uint rva) => GetShiftForRva(rva, zones, text);
+        int TargetShift(Reference r) => AddressMapping.IsExclusiveEnd(r.RefType)
+            ? AddressMapping.EndShift(Shift, zones, r.TargetRva) : Shift(r.TargetRva);
+        progress?.Report("Discovering code, metadata and table references…");
+        cancellationToken.ThrowIfCancellationRequested();
+        var jumpTables = _disassembler.CollectJumpTableReferences();
+        var inlineBytes = new HashSet<uint>();
+        foreach (var r in jumpTables.Where(r => r.LocationRva >= text.Rva && r.LocationRva < text.Rva + text.VirtualSize))
+            for (uint b = r.LocationRva; b < r.LocationRva + r.RefSize; b++) inlineBytes.Add(b);
+        foreach (var r in _disassembler.CollectCodeReferences(filterInsertionRva: insertionRva))
         {
-            if (r.RefType == RefType.RipRelative)
-            {
-                if (ReferenceNeedsFixing(r, shiftZones))
-                    analysis.RipRelativeRefs.Add(r);
-            }
-            else if (r.RefType == RefType.RelShortJmp || r.RefType == RefType.RelShortJcc)
-            {
-                if (ReferenceNeedsFixing(r, shiftZones))
-                {
-                    int maxShift = shiftZones.Count > 0 ? shiftZones[0].ShiftAmount : insertionSize;
-                    if (ShortJumpWillOverflow(r, insertionRva, maxShift))
-                    {
-                        analysis.ShortJumpsNeedingExpansion.Add(r);
-                    }
-                    else
-                    {
-                        analysis.RelativeRefs.Add(r);
-                    }
-                }
-            }
-            else
-            {
-                if (ReferenceNeedsFixing(r, shiftZones))
-                    analysis.RelativeRefs.Add(r);
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (r.TargetRva >= _analyzer.PeFile.OptionalHeader.SizeOfImage ||
+                Enumerable.Range(0, r.RefSize).Any(i => inlineBytes.Contains(r.LocationRva + (uint)(r.RefOffset + i))))
+            { analysis.CodeRefsInDataSkipped++; continue; }
+            if (r.TargetRva == insertionRva && r.RefType != RefType.RipRelative) analysis.RefsToInsertionPoint.Add(r);
+            if (Shift(r.LocationRva) == Shift(r.TargetRva)) continue;
+            if (r.RefType == RefType.RipRelative) analysis.RipRelativeRefs.Add(r);
+            else if (r.RefSize == 1 && ShortJumpWillOverflow(r, zones)) analysis.ShortJumpsNeedingExpansion.Add(r);
+            else analysis.RelativeRefs.Add(r);
         }
-
-        // Absolute references (skip TLS to avoid double-fixing)
-        foreach (var r in relocRefs)
+        var claimed = new HashSet<uint>();
+        bool Claim(Reference r)
         {
-            if (tlsCallbackLocations.Contains(r.LocationRva))
-                continue;
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.AbsoluteRefs.Add(r);
+            uint first = r.LocationRva + (uint)r.RefOffset;
+            if (Enumerable.Range(0, r.RefSize).Any(i => claimed.Contains(first + (uint)i)))
+            { analysis.DuplicateClaimsSkipped++; return false; }
+            for (uint i = 0; i < r.RefSize; i++) claimed.Add(first + i);
+            return true;
         }
-
-        // Metadata references
-        foreach (var r in pdataRefs)
+        foreach (var r in _analyzer.CollectPdataReferences()
+            .Concat(_analyzer.CollectUnwindHandlerReferences()).Concat(_analyzer.CollectUnwindExtraReferences())
+            .Concat(_analyzer.CollectVolatileMetadataReferences()).Concat(_analyzer.CollectExportReferences())
+            .Concat(_analyzer.CollectTlsReferences()))
         {
-            // PDATA_END at exactly insertion point should not shift
-            if (r.RefType == RefType.PdataEnd && r.TargetRva == insertionRva)
-                continue;
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
+            if (!Claim(r)) continue;
+            if (AddressMapping.IsExclusiveEnd(r.RefType) && r.TargetRva == insertionRva) continue;
+            if (r.RefType == RefType.VolatileRangeSize ? TargetShift(r) != Shift(r.AuxRva) : TargetShift(r) != 0)
                 analysis.MetadataRefs.Add(r);
         }
-
-        foreach (var r in unwindRefs)
+        foreach (var r in _analyzer.CollectRelocationReferences())
         {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.MetadataRefs.Add(r);
+            if (!Claim(r)) continue;
+            if (Shift(r.LocationRva) != 0) analysis.RelocsInMovedCode.Add(r);
+            else if (Shift(r.TargetRva) > 0) analysis.AbsoluteRefs.Add(r);
         }
-
-        foreach (var r in exportRefs)
-        {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.MetadataRefs.Add(r);
-        }
-
-        foreach (var r in tlsRefs)
-        {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.MetadataRefs.Add(r);
-        }
-
-        // Jump table and pointer references
-        var jumpTableLocations = new HashSet<uint>();
-        foreach (var r in jumpTableRefs)
-        {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-            {
-                analysis.JumpTableRefs.Add(r);
-                jumpTableLocations.Add(r.LocationRva);
-            }
-        }
-
-        foreach (var r in funcPtrRefs)
-        {
-            if (jumpTableLocations.Contains(r.LocationRva))
-                continue;
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-            {
-                analysis.JumpTableRefs.Add(r);
-                jumpTableLocations.Add(r.LocationRva);
-            }
-        }
-
-        foreach (var r in vaPtrRefs)
-        {
-            if (jumpTableLocations.Contains(r.LocationRva))
-                continue;
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.JumpTableRefs.Add(r);
-        }
-
-        foreach (var r in disp32Refs)
-        {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.JumpTableRefs.Add(r);
-        }
-
-        // CFG references
+        var (cfgRefs, cfgInfo) = _analyzer.CollectCfgReferences();
+        analysis.CfgInfo = cfgInfo;
         foreach (var r in cfgRefs)
+            if (Claim(r) && Shift(r.TargetRva) > 0) analysis.CfgRefs.Add(r);
+        cancellationToken.ThrowIfCancellationRequested();
+        var (relativeTables, unresolved) = _disassembler.CollectRelativeJumpTableReferences();
+        foreach (var r in relativeTables)
+            if (Shift(r.TargetRva) != Shift(r.AuxRva) && Claim(r)) analysis.JumpTableRefs.Add(r);
+        foreach (var item in unresolved)
         {
-            if (GetShiftForRva(r.TargetRva, shiftZones, text) > 0)
-                analysis.CfgRefs.Add(r);
+            var fn = _analyzer.FunctionContaining(item.Rva) ?? (item.Rva, item.Rva + 1);
+            if (fn.Item2 > insertionRva && fn.Item1 < end) analysis.UnresolvedRelativeTables.Add(item);
         }
-
-        // Assess feasibility
+        foreach (var r in _disassembler.CollectDisp32TextReferences().Concat(jumpTables)
+            .Concat(_disassembler.CollectFunctionPointerReferences()).Concat(_disassembler.CollectVaPointerReferences()))
+            if (Shift(r.TargetRva) > 0 && Claim(r)) analysis.JumpTableRefs.Add(r);
+        progress?.Report("Checking range limits, ownership and short branches…");
+        _disassembler.ReleaseTransientDecodeState();
+        cancellationToken.ThrowIfCancellationRequested();
         AssessFeasibility(analysis, text);
-
+        if (analysis.RelocsInMovedCode.Count > 0)
+        {
+            analysis.IsFeasible = false;
+            analysis.BlockingReasons.Add($"{analysis.RelocsInMovedCode.Count} relocation storage location(s) would move. Rebuilding .reloc is not supported.");
+        }
+        if (analysis.UnresolvedRelativeTables.Count > 0)
+        {
+            analysis.IsFeasible = false;
+            analysis.BlockingReasons.Add($"{analysis.UnresolvedRelativeTables.Count} relative switch table(s) in moved code could not be resolved exactly.");
+        }
         return analysis;
     }
 
@@ -262,10 +176,10 @@ public class ImpactAnalyzer
         }
 
         // Find safe padding regions
-        var paddingRegions = FindSafePaddingRegions(sectionData, insertionOffset, textStart, excludedRegions);
+        var paddingRegions = FindSafePaddingRegions(sectionData, insertionOffset, textStart, excludedRegions, (int)virtualSize);
 
         // Add section tail padding
-        int sectionTailPadding = (int)(rawSize - virtualSize);
+        int sectionTailPadding = Math.Max(0, (int)rawSize - (int)virtualSize);
         if (sectionTailPadding > 0)
         {
             uint tailRva = textStart + virtualSize;
@@ -282,7 +196,7 @@ public class ImpactAnalyzer
             ? paddingRegions.Take(paddingRegions.Count - 1).Sum(p => p.Size)
             : paddingRegions.Sum(p => p.Size);
 
-        bool useSegmented = internalPadding >= insertionSize;
+        bool useSegmented = internalPadding > 0 && totalPadding >= insertionSize;
 
         if (useSegmented)
         {
@@ -291,9 +205,7 @@ public class ImpactAnalyzer
             int remaining = insertionSize;
             var absorptions = new List<(uint Rva, int Size, int Absorbed)>();
 
-            var regionsToUse = sectionTailPadding > 0
-                ? paddingRegions.Take(paddingRegions.Count - 1).ToList()
-                : paddingRegions;
+            var regionsToUse = paddingRegions;
 
             foreach (var (rva, size) in regionsToUse)
             {
@@ -358,7 +270,7 @@ public class ImpactAnalyzer
     }
 
     private List<(uint Rva, int Size)> FindSafePaddingRegions(byte[] sectionData, int startOffset,
-                                                               uint textStartRva, List<(uint Rva, int Size)> excludedRegions)
+                                                               uint textStartRva, List<(uint Rva, int Size)> excludedRegions, int scanEnd)
     {
         var safePaddingRegions = new List<(uint, int)>();
         var excludedRvas = new HashSet<uint>();
@@ -374,7 +286,7 @@ public class ImpactAnalyzer
         var terminatorEnds = new HashSet<int>();
         var terminators = new HashSet<string> { "ret", "retn", "retf", "jmp", "int3", "ud2", "hlt" };
 
-        int maxScanSize = Math.Min(sectionData.Length - startOffset, 1024 * 1024);
+        int maxScanSize = Math.Min(Math.Min(sectionData.Length, scanEnd) - startOffset, 1024 * 1024);
         var codeToScan = new byte[maxScanSize];
         Array.Copy(sectionData, startOffset, codeToScan, 0, maxScanSize);
 
@@ -401,6 +313,26 @@ public class ImpactAnalyzer
         }
         catch { }
 
+        // Independent function-seeded decoding is used only to reject/trim operands.
+        var linearRanges = DecodeRanges(codeToScan, textStartRva + (uint)startOffset);
+        var seededRanges = new List<(int Start, int End, bool IsCall)>();
+        uint baseRva = textStartRva + (uint)startOffset;
+        foreach (var (b, e) in _analyzer.GetFunctionRanges())
+        {
+            uint lo = Math.Max(b, baseRva), hi = Math.Min(e, baseRva + (uint)maxScanSize);
+            if (lo >= hi) continue;
+            int offset = (int)(lo - baseRva);
+            foreach (var r in DecodeRanges(codeToScan.AsSpan(offset, (int)(hi - lo)).ToArray(), lo))
+                seededRanges.Add((r.Start + offset, r.End + offset, r.IsCall));
+        }
+        seededRanges.Sort((a,b) => a.Start.CompareTo(b.Start));
+        var callEnds = linearRanges.Concat(seededRanges).Where(r => r.IsCall).Select(r => r.End).ToHashSet();
+        static (int Start, int End, bool IsCall)? Containing(List<(int Start, int End, bool IsCall)> list, int pos)
+        {
+            int lo=0, hi=list.Count-1;
+            while(lo<=hi) { int m=(lo+hi)/2; if(list[m].Start<=pos) lo=m+1; else hi=m-1; }
+            return hi>=0 && pos<list[hi].End ? list[hi] : null;
+        }
         // Scan for padding
         const int minSafeCcAlways = 8;
         int i = 0;
@@ -424,6 +356,22 @@ public class ImpactAnalyzer
                 i++;
             }
 
+            int runEnd = i, runStart = paddingStart;
+            for (int trim = 0; trim < 16; trim++)
+            {
+                int next = runStart;
+                foreach(var ranges in new[] { linearRanges, seededRanges })
+                    if(Containing(ranges, runStart) is { } hit && hit.Start < runStart) next=Math.Max(next, hit.End);
+                if(next == runStart) break;
+                runStart = next;
+            }
+            if(runStart >= runEnd) continue;
+            while(Containing(seededRanges, runEnd-1) is { } last && last.Start>=runStart && last.End>runEnd)
+                runEnd=last.Start;
+            if(callEnds.Contains(runStart)) runStart++;
+            if(runEnd<=runStart) continue;
+            paddingBytes=paddingBytes.Skip(runStart-paddingStart).Take(runEnd-runStart).ToList();
+            paddingStart=runStart;
             int paddingSize = paddingBytes.Count;
             uint paddingRva = textStartRva + (uint)startOffset + (uint)paddingStart;
 
@@ -462,7 +410,7 @@ public class ImpactAnalyzer
             {
                 if (afterTerminator)
                     isSafe = true;
-                else if (paddingSize >= 4 && paddingBytes.All(pb => pb == 0x00))
+                else if (paddingSize >= 4 && paddingBytes.Contains(0x00))
                     isSafe = true;
             }
             else if (instructionEnds.Count == 0)
@@ -573,21 +521,24 @@ public class ImpactAnalyzer
         return 0;
     }
 
-    private bool ShortJumpWillOverflow(Reference r, uint insertionRva, int maxShift)
+    private bool ShortJumpWillOverflow(Reference r, List<ShiftZone> zones)
     {
-        uint loc = r.LocationRva;
-        uint target = r.TargetRva;
-        uint insnEnd = loc + (uint)r.InstructionSize;
-
-        int currentOffset = (int)(target - insnEnd);
-        bool locMoves = loc >= insertionRva;
-        bool targetMoves = target >= insertionRva;
-
-        if (locMoves == targetMoves)
-            return false;
-
-        int newOffset = locMoves ? currentOffset - maxShift : currentOffset + maxShift;
+        long oldOffset = (long)r.TargetRva - r.LocationRva - r.InstructionSize;
+        long newOffset = oldOffset + GetShiftForRva(r.TargetRva,zones) - GetShiftForRva(r.LocationRva,zones);
         return newOffset < -128 || newOffset > 127;
+    }
+
+    private static List<(int Start, int End, bool IsCall)> DecodeRanges(byte[] data, uint rva)
+    {
+        var result = new List<(int, int, bool)>();
+        var decoder = Iced.Intel.Decoder.Create(64, new Iced.Intel.ByteArrayCodeReader(data));
+        decoder.IP = rva;
+        while(decoder.IP < (ulong)rva + (ulong)data.Length)
+        {
+            var insn=decoder.Decode(); if(insn.IsInvalid) break;
+            result.Add(((int)(insn.IP-rva),(int)(insn.NextIP-rva),insn.Mnemonic==Iced.Intel.Mnemonic.Call));
+        }
+        return result;
     }
 
     private (bool IsBoundary, uint SuggestedBefore, uint SuggestedAfter) CheckInstructionBoundary(uint insertionRva)
@@ -596,8 +547,10 @@ public class ImpactAnalyzer
         if (text == null)
             return (true, 0, 0);
 
-        uint scanStart = insertionRva > 32 ? insertionRva - 32 : text.Rva;
-        int scanSize = 64;
+        if(insertionRva == _analyzer.GetEntryPointRva()) return (true,0,0);
+        var fn = _analyzer.FunctionContaining(insertionRva);
+        uint scanStart = fn is { } f && insertionRva-f.Start<=0x100000 ? f.Start : Math.Max(text.Rva, insertionRva>32?insertionRva-32:0);
+        int scanSize = (int)Math.Min(insertionRva-scanStart+32, text.Rva+text.VirtualSize-scanStart);
 
         var offset = _analyzer.RvaToOffset(scanStart);
         if (offset == null)
@@ -646,15 +599,8 @@ public class ImpactAnalyzer
 
         if (analysis.ShortJumpsNeedingExpansion.Count > 0)
         {
-            int chainExtra = analysis.ShortJumpsNeedingExpansion.Count * 4;
-            int totalNeeded = analysis.InsertionSize + chainExtra;
-            if (totalNeeded > analysis.AvailablePadding)
-            {
-                analysis.IsFeasible = false;
-                analysis.BlockingReasons.Add(
-                    $"Chain reaction: {analysis.ShortJumpsNeedingExpansion.Count} short jump(s) would overflow, " +
-                    $"requiring {chainExtra} extra bytes (total {totalNeeded} > available {analysis.AvailablePadding})");
-            }
+            analysis.IsFeasible = false;
+            analysis.BlockingReasons.Add($"{analysis.ShortJumpsNeedingExpansion.Count} short branch(es) would exceed rel8 range. Automatic expansion is not supported; choose fewer bytes or another location.");
         }
 
         // Check section overflow

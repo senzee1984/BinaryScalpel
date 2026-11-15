@@ -1,0 +1,122 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CanvasBrush">#090B0E</SolidColorBrush>
+          <SolidColorBrush x:Key="SurfaceBrush">#11151B</SolidColorBrush>
+          <SolidColorBrush x:Key="RaisedBrush">#1B212B</SolidColorBrush>
+          <SolidColorBrush x:Key="CodeBrush">#0D1015</SolidColorBrush>
+          <SolidColorBrush x:Key="LineBrush">#252C37</SolidColorBrush>
+          <SolidColorBrush x:Key="TextBrush">#E6ECF5</SolidColorBrush>
+          <SolidColorBrush x:Key="MutedBrush">#95A2B6</SolidColorBrush>
+          <SolidColorBrush x:Key="QuietBrush">#64738A</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentBrush">#89B8FF</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentSoftBrush">#1B2C45</SolidColorBrush>
+          <SolidColorBrush x:Key="SuccessBrush">#81DCC5</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBrush">#E9BD79</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningSoftBrush">#2A241A</SolidColorBrush>
+          <SolidColorBrush x:Key="ErrorBrush">#FF9DAB</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CanvasBrush">#EAF2FC</SolidColorBrush>
+          <SolidColorBrush x:Key="SurfaceBrush">#F7FAFF</SolidColorBrush>
+          <SolidColorBrush x:Key="RaisedBrush">#E2ECF9</SolidColorBrush>
+          <SolidColorBrush x:Key="CodeBrush">#F3F8FF</SolidColorBrush>
+          <SolidColorBrush x:Key="LineBrush">#CDDBEC</SolidColorBrush>
+          <SolidColorBrush x:Key="TextBrush">#172D49</SolidColorBrush>
+          <SolidColorBrush x:Key="MutedBrush">#506985</SolidColorBrush>
+          <SolidColorBrush x:Key="QuietBrush">#7186A0</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentBrush">#235FCC</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentSoftBrush">#D9E8FF</SolidColorBrush>
+          <SolidColorBrush x:Key="SuccessBrush">#137A66</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBrush">#865500</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningSoftBrush">#FFF3DA</SolidColorBrush>
+          <SolidColorBrush x:Key="ErrorBrush">#B52948</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource CanvasBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+    <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, sans-serif"/>
+    <Setter Property="FontSize" Value="13"/>
+  </Style>
+  <Style Selector="TextBlock"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/></Style>
+  <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></Style>
+  <Style Selector="TextBlock.quiet"><Setter Property="Foreground" Value="{DynamicResource QuietBrush}"/></Style>
+  <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/></Style>
+  <Style Selector="TextBlock.success"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/></Style>
+  <Style Selector="TextBlock.eyebrow">
+    <Setter Property="FontSize" Value="10"/><Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="LetterSpacing" Value="1.6"/><Setter Property="Foreground" Value="{DynamicResource QuietBrush}"/>
+  </Style>
+  <Style Selector="TextBlock.mono">
+    <Setter Property="FontFamily" Value="Cascadia Code, Consolas, monospace"/>
+    <Setter Property="FontSize" Value="12"/>
+  </Style>
+  <Style Selector="TextBox.mono">
+    <Setter Property="FontFamily" Value="Cascadia Code, Consolas, monospace"/>
+    <Setter Property="FontSize" Value="12"/>
+  </Style>
+  <Style Selector="SelectableTextBlock.mono">
+    <Setter Property="FontFamily" Value="Cascadia Code, Consolas, monospace"/>
+    <Setter Property="FontSize" Value="12"/>
+  </Style>
+  <Style Selector="SelectableTextBlock"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/></Style>
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/>
+  </Style>
+  <Style Selector="Button">
+    <Setter Property="CornerRadius" Value="7"/><Setter Property="Padding" Value="13,9"/>
+    <Setter Property="Background" Value="{DynamicResource RaisedBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+    <Setter Property="FontWeight" Value="Medium"/><Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+  </Style>
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="#346FE6"/><Setter Property="Foreground" Value="White"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#4684FF"/><Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style Selector="Button.ghost"><Setter Property="Background" Value="Transparent"/></Style>
+  <Style Selector="Button.nav">
+    <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="12,12"/>
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+  </Style>
+  <Style Selector="Button.nav.active">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="6"/><Setter Property="Background" Value="{DynamicResource CodeBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/><Setter Property="Padding" Value="10,9"/>
+    <Setter Property="SelectionBrush" Value="{DynamicResource AccentSoftBrush}"/>
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="CornerRadius" Value="6"/><Setter Property="Background" Value="{DynamicResource CodeBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+    <Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="Padding" Value="10,9"/>
+  </Style>
+  <Style Selector="ListBox">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="0"/>
+  </Style>
+  <Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,5"/><Setter Property="MinHeight" Value="28"/></Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+  </Style>
+  <Style Selector="TabControl"><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="0"/></Style>
+  <Style Selector="TabItem"><Setter Property="FontSize" Value="12"/><Setter Property="Padding" Value="16,12"/></Style>
+  <Style Selector="GridSplitter"><Setter Property="Background" Value="Transparent"/></Style>
+  <Style Selector="ProgressBar"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/><Setter Property="Background" Value="{DynamicResource RaisedBrush}"/></Style>
+</Styles>

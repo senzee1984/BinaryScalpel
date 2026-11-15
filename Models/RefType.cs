@@ -41,5 +41,15 @@ public enum RefType
     VaPtr64,          // 64-bit VA pointer in data sections (vtables, func ptr arrays)
 
     // Memory operand displacement pointing to .text (non-RIP-relative)
-    Disp32TextPtr     // disp32 in [base + index*scale + disp32] pointing to .text
+    Disp32TextPtr,    // disp32 in [base + index*scale + disp32] pointing to .text
+    ChainBegin,
+    ChainEnd,
+    ScopeBegin,
+    ScopeEnd,
+    ScopeHandler,
+    ScopeTarget,
+    VolatileAccess,
+    VolatileRangeBegin,
+    VolatileRangeSize,
+    RelTableEntry
 }

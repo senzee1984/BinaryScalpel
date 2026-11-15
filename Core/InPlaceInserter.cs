@@ -13,9 +13,12 @@ public class InPlaceInserter
     private readonly byte[] _rawData;
     private readonly ulong _imageBase;
 
-    public InPlaceInserter(PeAnalyzer analyzer)
+    private readonly Action<string> _log;
+
+    public InPlaceInserter(PeAnalyzer analyzer, Action<string>? log = null)
     {
         _analyzer = analyzer;
+        _log = log ?? Console.WriteLine;
         _impactAnalyzer = new ImpactAnalyzer(analyzer);
         _rawData = analyzer.RawData;
         _imageBase = analyzer.ImageBase;
@@ -45,9 +48,9 @@ public class InPlaceInserter
         if (analysis.ShiftZones.Count > 0)
         {
             if (analysis.UseSegmentedAbsorption)
-                Console.WriteLine($"  Using SEGMENTED ABSORPTION with {analysis.ShiftZones.Count} zone(s)");
+                _log($"  Using SEGMENTED ABSORPTION with {analysis.ShiftZones.Count} zone(s)");
             else
-                Console.WriteLine($"  Using SIMPLE WHOLE-SHIFT (single zone)");
+                _log($"  Using SIMPLE WHOLE-SHIFT (single zone)");
 
             PerformSegmentedShift(peData, content, analysis.ShiftZones);
         }
@@ -60,7 +63,7 @@ public class InPlaceInserter
             if (insertionOffset != null && affectedEndOffset != null)
             {
                 int bytesToShift = (int)(affectedEndOffset.Value - insertionOffset.Value);
-                Console.WriteLine($"  Simple shift (fallback): {bytesToShift} bytes by {content.Length}");
+                _log($"  Simple shift (fallback): {bytesToShift} bytes by {content.Length}");
 
                 var shiftedBytes = new byte[bytesToShift];
                 Array.Copy(peData, insertionOffset.Value, shiftedBytes, 0, bytesToShift);
@@ -70,90 +73,81 @@ public class InPlaceInserter
         }
 
         // Step 2: Fix relative code references
-        Console.WriteLine($"  Fixing {analysis.RelativeRefs.Count} relative code references...");
+        _log($"  Fixing {analysis.RelativeRefs.Count} relative code references...");
         int fixesApplied = 0;
         foreach (var r in analysis.RelativeRefs)
         {
             if (FixRelativeReference(peData, r, analysis.ShiftZones, text))
                 fixesApplied++;
         }
-        Console.WriteLine($"    Applied {fixesApplied} relative reference fixes");
+        _log($"    Applied {fixesApplied} relative reference fixes");
 
         // Step 3: Fix RIP-relative references
-        Console.WriteLine($"  Fixing {analysis.RipRelativeRefs.Count} RIP-relative references...");
+        _log($"  Fixing {analysis.RipRelativeRefs.Count} RIP-relative references...");
         fixesApplied = 0;
         foreach (var r in analysis.RipRelativeRefs)
         {
             if (FixRipRelativeReference(peData, r, analysis.ShiftZones, text))
                 fixesApplied++;
         }
-        Console.WriteLine($"    Applied {fixesApplied} RIP-relative reference fixes");
+        _log($"    Applied {fixesApplied} RIP-relative reference fixes");
 
         // Step 4: Fix absolute references (relocations)
-        Console.WriteLine($"  Fixing {analysis.AbsoluteRefs.Count} absolute references...");
+        _log($"  Fixing {analysis.AbsoluteRefs.Count} absolute references...");
         fixesApplied = 0;
         foreach (var r in analysis.AbsoluteRefs)
         {
             if (FixAbsoluteReference(peData, r, analysis.ShiftZones, text))
                 fixesApplied++;
         }
-        Console.WriteLine($"    Applied {fixesApplied} absolute reference fixes");
+        _log($"    Applied {fixesApplied} absolute reference fixes");
 
         // Step 5: Fix metadata references
-        Console.WriteLine($"  Fixing {analysis.MetadataRefs.Count} metadata references...");
+        _log($"  Fixing {analysis.MetadataRefs.Count} metadata references...");
         fixesApplied = 0;
         foreach (var r in analysis.MetadataRefs)
         {
             if (FixMetadataReference(peData, r, analysis.ShiftZones, text))
                 fixesApplied++;
         }
-        Console.WriteLine($"    Applied {fixesApplied} metadata reference fixes");
+        _log($"    Applied {fixesApplied} metadata reference fixes");
 
         // Step 6: Fix CFG references
         if (analysis.CfgRefs.Count > 0)
         {
-            Console.WriteLine($"  Fixing {analysis.CfgRefs.Count} CFG references...");
+            _log($"  Fixing {analysis.CfgRefs.Count} CFG references...");
             fixesApplied = 0;
             foreach (var r in analysis.CfgRefs)
             {
                 if (FixCfgReference(peData, r, analysis.ShiftZones, text))
                     fixesApplied++;
             }
-            Console.WriteLine($"    Applied {fixesApplied} CFG reference fixes");
+            _log($"    Applied {fixesApplied} CFG reference fixes");
         }
 
         // Step 7: Fix jump table references
         if (analysis.JumpTableRefs.Count > 0)
         {
-            Console.WriteLine($"  Fixing {analysis.JumpTableRefs.Count} jump table references...");
+            _log($"  Fixing {analysis.JumpTableRefs.Count} jump table references...");
             fixesApplied = 0;
             foreach (var r in analysis.JumpTableRefs)
             {
                 if (FixJumpTableReference(peData, r, analysis.ShiftZones, text))
                     fixesApplied++;
             }
-            Console.WriteLine($"    Applied {fixesApplied} jump table reference fixes");
+            _log($"    Applied {fixesApplied} jump table reference fixes");
         }
 
-        Console.WriteLine($"  All references fixed!");
+        _log($"  All references fixed!");
 
         // Step 8: Disable CFG if needed
         DisableCfgIfNeeded(peData);
 
-        // Step 9: Update Entry Point if needed
-        // In NOP test mode, keep entry point at insertion point (start of NOP sled)
-        // so NOPs execute first, then fall through to shifted original code
-        if (!isNopTestMode)
-        {
+        // Insertion at EP executes the inserted bytes, regardless of payload type.
+        if (_analyzer.GetEntryPointRva() != insertionRva)
             UpdateEntryPointIfNeeded(peData, analysis.ShiftZones, text);
-        }
-        else
-        {
-            Console.WriteLine($"  [EP] Entry point remains at NOP sled start: 0x{insertionRva:X}");
-        }
-
-        // Step 10: Update Data Directories if needed
         UpdateDataDirectoriesIfNeeded(peData, analysis.ShiftZones, text);
+        GrowVirtualSize(peData, analysis.ShiftZones, text);
 
         return peData;
     }
@@ -168,7 +162,7 @@ public class InPlaceInserter
             var zoneEndOffset = _analyzer.RvaToOffset(zone.EndRva);
 
             if (zoneStartOffset == null || zoneEndOffset == null)
-                continue;
+                throw new InvalidOperationException("A shift zone has no file backing.");
 
             int zoneSize = (int)(zoneEndOffset.Value - zoneStartOffset.Value);
             var zoneBytes = new byte[zoneSize];
@@ -177,7 +171,7 @@ public class InPlaceInserter
             int destOffset = (int)(zoneStartOffset.Value + zone.ShiftAmount);
             Array.Copy(zoneBytes, 0, peData, destOffset, zoneSize);
 
-            Console.WriteLine($"    Zone 0x{zone.StartRva:X}-0x{zone.EndRva:X}: shifted {zoneSize} bytes by {zone.ShiftAmount}");
+            _log($"    Zone 0x{zone.StartRva:X}-0x{zone.EndRva:X}: shifted {zoneSize} bytes by {zone.ShiftAmount}");
         }
 
         // Write new content at insertion point
@@ -187,7 +181,7 @@ public class InPlaceInserter
             if (insertionOffset != null)
             {
                 Array.Copy(content, 0, peData, insertionOffset.Value, content.Length);
-                Console.WriteLine($"    Inserted {content.Length} bytes at offset 0x{insertionOffset.Value:X}");
+                _log($"    Inserted {content.Length} bytes at offset 0x{insertionOffset.Value:X}");
             }
         }
     }
@@ -219,8 +213,7 @@ public class InPlaceInserter
             int newOffset = currentOffset + delta;
             if (newOffset < -128 || newOffset > 127)
             {
-                Console.WriteLine($"    WARNING: Short jump at 0x{r.LocationRva:X} would overflow");
-                return false;
+                throw new InvalidOperationException($"Short branch at 0x{r.LocationRva:X} overflows after planning.");
             }
             peData[refOffset] = (byte)(sbyte)newOffset;
         }
@@ -298,35 +291,31 @@ public class InPlaceInserter
 
     private bool FixMetadataReference(byte[] peData, Reference r, List<ShiftZone> shiftZones, SectionInfo text)
     {
-        int targetShift = GetShiftForRva(r.TargetRva, shiftZones, text);
-
-        if (targetShift == 0)
-            return false;
-
-        var refOffset = _analyzer.RvaToOffset(r.LocationRva);
-        if (refOffset == null)
-            return false;
-
-        if (r.RefSize == 4)
-        {
-            uint currentRva = BitConverter.ToUInt32(peData, (int)refOffset.Value);
-            uint newRva = currentRva + (uint)targetShift;
-            var bytes = BitConverter.GetBytes(newRva);
-            Array.Copy(bytes, 0, peData, refOffset.Value, 4);
-        }
-        else if (r.RefSize == 8)
-        {
-            ulong currentVa = BitConverter.ToUInt64(peData, (int)refOffset.Value);
-            ulong newVa = currentVa + (ulong)targetShift;
-            var bytes = BitConverter.GetBytes(newVa);
-            Array.Copy(bytes, 0, peData, refOffset.Value, 8);
-        }
-        else
-        {
-            return false;
-        }
-
+        int Shift(uint rva) => GetShiftForRva(rva, shiftZones, text);
+        int delta = AddressMapping.IsExclusiveEnd(r.RefType)
+            ? AddressMapping.EndShift(Shift, shiftZones, r.TargetRva) : Shift(r.TargetRva);
+        if(r.RefType == RefType.VolatileRangeSize) delta -= Shift(r.AuxRva);
+        if(delta == 0) return false;
+        var off = _analyzer.RvaToOffset(r.LocationRva) ?? throw new InvalidOperationException("Metadata field is unmapped.");
+        if(r.RefSize == 4)
+            BitConverter.GetBytes(checked((uint)((long)BitConverter.ToUInt32(peData,(int)off)+delta))).CopyTo(peData,off);
+        else if(r.RefSize == 8)
+            BitConverter.GetBytes(checked((ulong)((long)BitConverter.ToUInt64(peData,(int)off)+delta))).CopyTo(peData,off);
+        else return false;
         return true;
+    }
+
+    private void GrowVirtualSize(byte[] data, List<ShiftZone> zones, SectionInfo text)
+    {
+        if(zones.Count==0) return;
+        uint needed=(uint)Math.Min(zones.Max(z=>(long)z.EndRva+z.ShiftAmount)-text.Rva,text.RawSize);
+        if(needed<=text.VirtualSize) return;
+        int pe=(int)BitConverter.ToUInt32(data,0x3C);
+        int table=pe+24+BitConverter.ToUInt16(data,pe+20);
+        int count=BitConverter.ToUInt16(data,pe+6);
+        for(int i=0;i<count;i++)
+            if(BitConverter.ToUInt32(data,table+i*40+12)==text.Rva)
+            { BitConverter.GetBytes(needed).CopyTo(data,table+i*40+8); break; }
     }
 
     private bool FixCfgReference(byte[] peData, Reference r, List<ShiftZone> shiftZones, SectionInfo text)
@@ -353,6 +342,13 @@ public class InPlaceInserter
         int targetShift = GetShiftForRva(r.TargetRva, shiftZones, text);
         int locationShift = GetShiftForRva(r.LocationRva, shiftZones, text);
 
+        if (r.RefType == RefType.RelTableEntry)
+        {
+            int delta=targetShift-GetShiftForRva(r.AuxRva,shiftZones,text);
+            var off=_analyzer.RvaToOffset(r.LocationRva) ?? throw new InvalidOperationException("Relative table field is unmapped.");
+            BitConverter.GetBytes(checked(BitConverter.ToInt32(peData,(int)off)+delta)).CopyTo(peData,off);
+            return delta!=0;
+        }
         // Handle DISP32_TEXT_PTR specially
         if (r.RefType == RefType.Disp32TextPtr)
         {
@@ -431,7 +427,7 @@ public class InPlaceInserter
             uint newFlags = currentFlags & ~CF_INSTRUMENTED;
             var bytes = BitConverter.GetBytes(newFlags);
             Array.Copy(bytes, 0, peData, guardFlagsOffset, 4);
-            Console.WriteLine($"  [CFG] Cleared CF_INSTRUMENTED flag (0x{currentFlags:X} -> 0x{newFlags:X})");
+            _log($"  [CFG] Cleared CF_INSTRUMENTED flag (0x{currentFlags:X} -> 0x{newFlags:X})");
         }
 
         // Also clear DllCharacteristics GUARD_CF flag
@@ -449,7 +445,7 @@ public class InPlaceInserter
                 ushort newDllChars = (ushort)(currentDllChars & ~IMAGE_DLLCHARACTERISTICS_GUARD_CF);
                 var bytes = BitConverter.GetBytes(newDllChars);
                 Array.Copy(bytes, 0, peData, dllCharsOffset, 2);
-                Console.WriteLine($"  [CFG] Cleared GUARD_CF in DllCharacteristics (0x{currentDllChars:X} -> 0x{newDllChars:X})");
+                _log($"  [CFG] Cleared GUARD_CF in DllCharacteristics (0x{currentDllChars:X} -> 0x{newDllChars:X})");
             }
         }
     }
@@ -472,7 +468,7 @@ public class InPlaceInserter
         var bytes = BitConverter.GetBytes(newEntryPoint);
         Array.Copy(bytes, 0, peData, entryPointOffset, 4);
 
-        Console.WriteLine($"  [EP] Updated Entry Point: 0x{entryPoint:X} -> 0x{newEntryPoint:X}");
+        _log($"  [EP] Updated Entry Point: 0x{entryPoint:X} -> 0x{newEntryPoint:X}");
     }
 
     private void UpdateDataDirectoriesIfNeeded(byte[] peData, List<ShiftZone> shiftZones, SectionInfo text)
@@ -521,9 +517,9 @@ public class InPlaceInserter
 
         if (updates.Count > 0)
         {
-            Console.WriteLine($"  [DataDir] Updated {updates.Count} Data Directory pointer(s):");
+            _log($"  [DataDir] Updated {updates.Count} Data Directory pointer(s):");
             foreach (var (name, oldRva, newRva) in updates)
-                Console.WriteLine($"    {name}: 0x{oldRva:X} -> 0x{newRva:X}");
+                _log($"    {name}: 0x{oldRva:X} -> 0x{newRva:X}");
         }
     }
 }

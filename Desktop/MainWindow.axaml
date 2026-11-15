@@ -1,0 +1,290 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="using:BinaryScalpel.Desktop.Models" x:Class="BinaryScalpel.Desktop.MainWindow"
+        Title="BinaryScalpel — Precision binary editing" Width="1480" Height="920" MinWidth="1180" MinHeight="760"
+        WindowStartupLocation="CenterScreen" DragDrop.AllowDrop="True">
+  <Window.DataTemplates>
+    <DataTemplate DataType="m:InstructionRow">
+      <Grid ColumnDefinitions="86,220,78,*,110" MinHeight="22">
+        <TextBlock Text="{Binding Address}" Classes="mono muted" VerticalAlignment="Center"/>
+        <TextBlock Grid.Column="1" Text="{Binding Bytes}" Classes="mono quiet" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Bytes}"/>
+        <TextBlock Grid.Column="2" Text="{Binding Mnemonic}" Classes="mono accent" VerticalAlignment="Center"/>
+        <TextBlock Grid.Column="3" Text="{Binding Operands}" Classes="mono" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Operands}"/>
+        <TextBlock Grid.Column="4" Text="{Binding Annotation}" Classes="mono muted" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+      </Grid>
+    </DataTemplate>
+  </Window.DataTemplates>
+  <Grid RowDefinitions="64,*,30">
+    <!-- Application bar -->
+    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource SurfaceBrush}">
+      <Grid ColumnDefinitions="205,*,Auto,Auto" Margin="22,0">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <Border Width="30" Height="32" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}">
+            <Path Data="M 6,23 L 19,7 L 24,7 L 11,23 Z M 5,26 L 9,25 L 6,22 Z" Fill="{DynamicResource AccentBrush}" Width="30" Height="32"/>
+          </Border>
+          <StackPanel Spacing="1"><TextBlock Text="BinaryScalpel" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="PRECISION BINARY EDITING" FontSize="8" LetterSpacing="1.4" Classes="quiet"/></StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="20,0">
+          <TextBlock Text="LOCAL WORKSPACE" Classes="eyebrow"/><TextBlock Text="/" Classes="quiet"/><TextBlock Text="{Binding Filename}" Classes="muted"/>
+        </StackPanel>
+        <Button Grid.Column="2" Name="ThemeButton" Content="{Binding ThemeLabel}" Classes="ghost" Click="ToggleTheme" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip.Tip="Switch between pale blue and black themes"/>
+        <Button Grid.Column="3" Content="Open binary   ↗" Click="OpenFile" IsEnabled="{Binding !IsBusy}" VerticalAlignment="Center" ToolTip.Tip="Ctrl+O"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" ColumnDefinitions="184,*">
+      <!-- Navigation rail -->
+      <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0" Background="{DynamicResource SurfaceBrush}">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="14,26,14,16">
+          <TextBlock Text="WORKBENCH" Classes="eyebrow" Margin="12,0,0,16"/>
+          <StackPanel Grid.Row="1" Spacing="6">
+            <Button Classes="nav" Classes.active="{Binding IsWorkspace}" Click="ShowWorkspace" Content="⌘    Binary workspace"/>
+            <Button Classes="nav" Classes.active="{Binding IsPlan}" Click="ShowPlan" Content="≋    Insertion plan"/>
+            <Button Classes="nav" Classes.active="{Binding IsReport}" Click="ShowReport" Content="≡    Analysis report"/>
+            <Border Height="1" Background="{DynamicResource LineBrush}" Margin="10,18"/>
+            <TextBlock Text="THE EDITING PRIMITIVE" Classes="eyebrow" FontSize="8" Margin="12,0,0,8"/>
+            <TextBlock Text="Create space exactly&#10;where the edit belongs." Classes="muted" FontSize="12" LineHeight="21" Margin="12,0"/>
+          </StackPanel>
+          <StackPanel Grid.Row="3" Spacing="10" Margin="12,0">
+            <TextBlock Text="●  All processing is local" Classes="success" FontSize="11"/>
+            <TextBlock Text="Native x64 · MSVC PE" Classes="quiet" FontSize="10"/>
+            <TextBlock Text="{Binding BuildLabel}" Classes="quiet" FontSize="10" ToolTip.Tip="{Binding BuildDetails}"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" Margin="22,20,22,16">
+        <!-- Document strip -->
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,18">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding Filename}" FontSize="25" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding FilePath}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="720" HorizontalAlignment="Left" ToolTip.Tip="{Binding FilePath}"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="28" IsVisible="{Binding HasDocument}" VerticalAlignment="Center">
+            <StackPanel Spacing="5"><TextBlock Text="FORMAT" Classes="eyebrow"/><TextBlock Text="{Binding Architecture}" FontSize="12"/></StackPanel>
+            <StackPanel Spacing="5"><TextBlock Text="SIZE" Classes="eyebrow"/><TextBlock Text="{Binding FileSize}" FontSize="12"/></StackPanel>
+          </StackPanel>
+        </Grid>
+        <Border Grid.Row="1" IsVisible="{Binding HasError}" Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"/><Button Grid.Column="1" Content="×" Classes="ghost" Padding="8,0" Click="DismissError"/></Grid>
+        </Border>
+        <Grid Grid.Row="2">
+          <!-- Empty workspace -->
+          <Border IsVisible="{Binding IsEmpty}" Classes="panel" Padding="48">
+            <Grid RowDefinitions="*,Auto,*" MaxWidth="820" HorizontalAlignment="Center">
+              <StackPanel Grid.Row="1" Spacing="22">
+                <TextBlock Text="A LITTLE SPACE. A NEW POSSIBILITY." Classes="eyebrow" Foreground="{DynamicResource AccentBrush}"/>
+                <TextBlock Text="Make room for&#10;your next instruction." FontSize="46" LineHeight="55" FontWeight="SemiBold"/>
+                <TextBlock Text="Inspect a binary, plan a local insertion, and understand every shift&#10;before writing a separate patched copy." Classes="muted" FontSize="15" LineHeight="26"/>
+                <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,8,0,18">
+                  <Button Content="Open a PE binary   ↗" Classes="primary" Padding="22,13" Click="OpenFile" IsEnabled="{Binding !IsBusy}"/>
+                  <TextBlock Text="or drop an .exe / .dll here" Classes="quiet" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource LineBrush}"/>
+                <Grid ColumnDefinitions="*,*,*" Margin="0,8,0,0">
+                  <StackPanel Spacing="9"><TextBlock Text="01 / INSPECT" Classes="eyebrow"/><TextBlock Text="Instructions, bytes, sections" Classes="muted"/></StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="9"><TextBlock Text="02 / PLAN" Classes="eyebrow"/><TextBlock Text="See how each byte is absorbed" Classes="muted"/></StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="9"><TextBlock Text="03 / EXPORT" Classes="eyebrow"/><TextBlock Text="Review. Verify. Save a copy." Classes="muted"/></StackPanel>
+                </Grid>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <!-- Loaded workspace -->
+          <Grid IsVisible="{Binding HasDocument}" ColumnDefinitions="*,12,300">
+            <Grid RowDefinitions="*,8,138">
+              <!-- Disassembly page -->
+              <Border IsVisible="{Binding IsWorkspace}" Classes="panel" ClipToBounds="True">
+                <Grid RowDefinitions="48,1,*">
+                  <Grid ColumnDefinitions="*,Auto,Auto" Margin="16,0">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding CodeLocation}" Classes="mono muted"/>
+                    </StackPanel>
+                    <TextBox Grid.Column="1" Text="{Binding JumpAddress}" Name="JumpBox" Classes="mono" Watermark="Go to RVA" Width="124" MinHeight="30" Padding="8,5" VerticalAlignment="Center" KeyDown="JumpKeyDown"/>
+                    <Button Grid.Column="2" Content="Go" Classes="ghost" Click="JumpToAddress" IsEnabled="{Binding CanInteract}" Padding="10,6" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                  </Grid>
+                  <Border Grid.Row="1" Background="{DynamicResource LineBrush}"/>
+                  <TabControl Grid.Row="2" SelectedIndex="{Binding CodeTab}">
+                    <TabItem Header="Disassembly">
+                      <Grid RowDefinitions="30,*,30" Background="{DynamicResource CodeBrush}">
+                        <Grid ColumnDefinitions="86,220,78,*,110" Margin="16,0,16,0">
+                          <TextBlock Text="RVA" Classes="eyebrow" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="BYTES" Classes="eyebrow" VerticalAlignment="Center"/>
+                          <TextBlock Grid.Column="2" Text="OPCODE" Classes="eyebrow" VerticalAlignment="Center"/><TextBlock Grid.Column="3" Text="OPERANDS" Classes="eyebrow" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ListBox Grid.Row="1" Name="InstructionList" ItemsSource="{Binding Instructions}" SelectedItem="{Binding SelectedInstruction}" DoubleTapped="UseInstruction" Margin="8,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="16,0">
+                          <TextBlock Text="{Binding SelectedAddress}" Classes="mono muted" FontSize="10" VerticalAlignment="Center"/>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12"><Button Content="Copy" Classes="ghost" Padding="6,3" FontSize="10" Click="CopyInstruction"/><Button Content="Next  →" Classes="ghost" Padding="6,3" FontSize="10" Click="NextPage" IsEnabled="{Binding CanInteract}"/></StackPanel>
+                        </Grid>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="Hex view">
+                      <ListBox ItemsSource="{Binding HexRows}" Background="{DynamicResource CodeBrush}" Margin="8">
+                        <ListBox.ItemTemplate><DataTemplate><Grid ColumnDefinitions="90,*,145"><TextBlock Text="{Binding Address}" Classes="mono accent"/><TextBlock Grid.Column="1" Text="{Binding Bytes}" Classes="mono"/><TextBlock Grid.Column="2" Text="{Binding Text}" Classes="mono muted"/></Grid></DataTemplate></ListBox.ItemTemplate>
+                      </ListBox>
+                    </TabItem>
+                    <TabItem Header="Sections">
+                      <Grid RowDefinitions="34,*" Margin="16,0">
+                        <Grid ColumnDefinitions="*,110,110,110,70"><TextBlock Text="SECTION" Classes="eyebrow"/><TextBlock Grid.Column="1" Text="RVA" Classes="eyebrow"/><TextBlock Grid.Column="2" Text="VIRTUAL SIZE" Classes="eyebrow"/><TextBlock Grid.Column="3" Text="RAW SIZE" Classes="eyebrow"/><TextBlock Grid.Column="4" Text="FLAGS" Classes="eyebrow"/></Grid>
+                        <ListBox Grid.Row="1" Name="SectionList" ItemsSource="{Binding Sections}" DoubleTapped="NavigateSection"><ListBox.ItemTemplate><DataTemplate><Grid ColumnDefinitions="*,110,110,110,70"><TextBlock Text="{Binding Name}" Classes="mono accent"/><TextBlock Grid.Column="1" Text="{Binding Address}" Classes="mono"/><TextBlock Grid.Column="2" Text="{Binding VirtualSize}" Classes="mono muted"/><TextBlock Grid.Column="3" Text="{Binding RawSize}" Classes="mono muted"/><TextBlock Grid.Column="4" Text="{Binding Permissions}" Classes="mono"/></Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="Patched preview">
+                      <Grid Background="{DynamicResource CodeBrush}">
+                        <StackPanel IsVisible="{Binding NoPreview}" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="Nothing has been changed yet." FontSize="18"/><TextBlock Text="Analyze an insertion to preview the resulting instructions." Classes="muted"/></StackPanel>
+                        <Grid IsVisible="{Binding HasPreview}" RowDefinitions="38,*"><TextBlock Text="In-memory candidate · original file is unchanged" Classes="success" Margin="16,12" FontSize="11"/><ListBox Grid.Row="1" ItemsSource="{Binding PreviewInstructions}" Margin="8,0"/></Grid>
+                      </Grid>
+                    </TabItem>
+                  </TabControl>
+                </Grid>
+              </Border>
+              <!-- Insertion plan -->
+              <Border IsVisible="{Binding IsPlan}" Classes="panel" ClipToBounds="True">
+                <Grid>
+                  <StackPanel IsVisible="{Binding NoAnalysis}" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
+                    <TextBlock Text="Every byte needs somewhere to go." FontSize="22" TextWrapping="Wrap"/>
+                    <TextBlock Text="Choose a location and payload, then analyze. The displacement zones and reference repairs will appear here." Classes="muted" TextWrapping="Wrap" LineHeight="24"/>
+                  </StackPanel>
+                  <Grid IsVisible="{Binding HasAnalysis}" RowDefinitions="Auto,*">
+                    <Grid ColumnDefinitions="*,Auto" Margin="22,20,22,12">
+                      <StackPanel Spacing="6"><TextBlock Text="{Binding PlanTitle}" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="{Binding AnalysisCaption}" Classes="muted" FontSize="12"/></StackPanel>
+                      <Button Grid.Column="1" Content="View patched code  ↗" Click="ShowPreview" Classes="ghost" VerticalAlignment="Center" IsEnabled="{Binding HasPreview}"/>
+                    </Grid>
+                    <TabControl Grid.Row="1">
+                      <TabItem Header="Placement">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                          <StackPanel Margin="22,10,22,22" Spacing="20">
+                            <Border Background="{DynamicResource CodeBrush}" CornerRadius="9" Padding="18,16">
+                              <StackPanel Spacing="10"><TextBlock Text="EXECUTION / DISPLACEMENT" Classes="eyebrow"/><TextBlock Text="{Binding AbsorptionSequence}" Classes="mono accent" FontSize="18" TextWrapping="Wrap"/><TextBlock Text="{Binding PlanHint}" Classes="muted" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Zones}"><ItemsControl.ItemTemplate><DataTemplate>
+                              <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18">
+                                <Grid ColumnDefinitions="38,*" RowDefinitions="Auto,Auto,Auto">
+                                  <TextBlock Text="{Binding Number}" Classes="mono accent" FontSize="16"/>
+                                  <Grid Grid.Column="1" ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Range}" Classes="mono"/><TextBlock Grid.Column="1" Text="{Binding Shift}" Classes="mono accent" FontWeight="SemiBold"/></Grid>
+                                  <ProgressBar Grid.Row="1" Grid.Column="1" Value="{Binding Fraction}" Minimum="0" Maximum="100" Height="5" Margin="0,12,0,12"/>
+                                  <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Explanation}" Classes="muted" TextWrapping="Wrap" LineHeight="21" FontSize="12"/>
+                                </Grid>
+                              </Border>
+                            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                            <Border IsVisible="{Binding HasDisplacement}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,18,0,0"><TextBlock Text="Write order: last zone → first zone. This prevents a move from overwriting code that has not moved yet." Classes="muted" TextWrapping="Wrap" LineHeight="22"/></Border>
+                          </StackPanel>
+                        </ScrollViewer>
+                      </TabItem>
+                      <TabItem Header="Reference repairs">
+                        <Grid RowDefinitions="Auto,30,*" Margin="14,4,14,12">
+                          <TextBox Text="{Binding ReferenceSearch}" Watermark="Filter by reference type or address…" Margin="0,0,0,12"/>
+                          <Grid Grid.Row="1" ColumnDefinitions="*,108,108,108,42"><TextBlock Text="TYPE" Classes="eyebrow"/><TextBlock Grid.Column="1" Text="LOCATION" Classes="eyebrow"/><TextBlock Grid.Column="2" Text="OLD TARGET" Classes="eyebrow"/><TextBlock Grid.Column="3" Text="NEW TARGET" Classes="eyebrow"/><TextBlock Grid.Column="4" Text="Δ" Classes="eyebrow"/></Grid>
+                          <ListBox Grid.Row="2" Name="ReferenceList" ItemsSource="{Binding References}" DoubleTapped="NavigateReference"><ListBox.ItemTemplate><DataTemplate><Grid ColumnDefinitions="*,108,108,108,42"><TextBlock Text="{Binding Kind}" FontSize="11" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" Text="{Binding Location}" Classes="mono muted" FontSize="11"/><TextBlock Grid.Column="2" Text="{Binding Target}" Classes="mono muted" FontSize="11"/><TextBlock Grid.Column="3" Text="{Binding NewTarget}" Classes="mono accent" FontSize="11"/><TextBlock Grid.Column="4" Text="{Binding Delta}" Classes="mono success" FontSize="11"/></Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
+                        </Grid>
+                      </TabItem>
+                      <TabItem Header="Byte changes">
+                        <Grid RowDefinitions="36,*" Margin="14,0,14,12"><TextBlock Text="{Binding ChangeCaption}" Classes="muted" FontSize="11" VerticalAlignment="Center"/>
+                          <ListBox Grid.Row="1" ItemsSource="{Binding Changes}"><ListBox.ItemTemplate><DataTemplate><StackPanel Spacing="5" Margin="0,4"><TextBlock Text="{Binding Offset}" Classes="mono accent"/><Grid ColumnDefinitions="24,*"><TextBlock Text="−" Foreground="{DynamicResource ErrorBrush}"/><TextBlock Grid.Column="1" Text="{Binding Before}" Classes="mono muted"/></Grid><Grid ColumnDefinitions="24,*"><TextBlock Text="+" Classes="success"/><TextBlock Grid.Column="1" Text="{Binding After}" Classes="mono"/></Grid></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+                        </Grid>
+                      </TabItem>
+                    </TabControl>
+                  </Grid>
+                </Grid>
+              </Border>
+              <!-- Human-readable report -->
+              <Border IsVisible="{Binding IsReport}" Classes="panel">
+                <Grid RowDefinitions="Auto,*">
+                  <Grid ColumnDefinitions="*,Auto" Margin="22,20,22,16"><TextBlock Text="Analysis overview" FontSize="21" FontWeight="SemiBold"/><Button Grid.Column="1" Content="Save report  ↓" Classes="ghost" Click="SaveReport" IsEnabled="{Binding HasAnalysis}"/></Grid>
+                  <TabControl Grid.Row="1" SelectedIndex="1">
+                    <TabItem Header="Reasoning">
+                  <ScrollViewer Margin="22,12,22,22">
+                    <StackPanel Spacing="18">
+                      <TextBlock Text="Analyze an insertion to generate a report." Classes="muted" IsVisible="{Binding NoAnalysis}"/>
+                      <ItemsControl ItemsSource="{Binding Steps}"><ItemsControl.ItemTemplate><DataTemplate>
+                        <Grid ColumnDefinitions="40,*" Margin="0,4,0,22"><TextBlock Text="{Binding Number}" Classes="mono accent" FontSize="17"/><StackPanel Grid.Column="1" Spacing="9"><TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"/><SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" LineHeight="23"/></StackPanel></Grid>
+                      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    </StackPanel>
+                  </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="At a glance">
+                      <ScrollViewer Margin="22,12,22,22">
+                        <StackPanel Spacing="22">
+                          <StackPanel Spacing="7"><TextBlock Text="RESULT" Classes="eyebrow"/><TextBlock Text="{Binding Verdict}" FontSize="22" FontWeight="SemiBold"/><TextBlock Text="{Binding SummaryValidation}" Classes="muted" TextWrapping="Wrap"/></StackPanel>
+                          <Border Background="{DynamicResource CodeBrush}" CornerRadius="8" Padding="18"><StackPanel Spacing="10"><TextBlock Text="{Binding PlanTitle}" FontSize="16"/><SelectableTextBlock Text="{Binding SummaryLocation}" Classes="mono accent"/><TextBlock Text="{Binding SummaryImpact}" Classes="muted" TextWrapping="Wrap"/></StackPanel></Border>
+                          <StackPanel Spacing="8"><TextBlock Text="REFERENCE SUMMARY · TOP TYPES" Classes="eyebrow"/><TextBlock Text="{Binding SummaryReferences}" Classes="muted" LineHeight="24"/></StackPanel>
+                          <StackPanel Orientation="Horizontal" Spacing="12"><Button Content="Inspect changes  ↗" Click="ShowPlan" Classes="ghost"/><Button Content="Save full report  ↓" Click="SaveReport" Classes="ghost" IsEnabled="{Binding HasAnalysis}"/></StackPanel>
+                          <TextBlock Text="All addresses and repair records are included in the saved report." Classes="quiet" FontSize="11" TextWrapping="Wrap"/>
+                        </StackPanel>
+                      </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Session activity">
+                      <ListBox ItemsSource="{Binding Activities}" Margin="16,8"><ListBox.ItemTemplate><DataTemplate><Grid ColumnDefinitions="65,170,*" MinHeight="30"><TextBlock Text="{Binding Time}" Classes="mono quiet" FontSize="11"/><TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12"/><TextBlock Grid.Column="2" Text="{Binding Detail}" Classes="muted" FontSize="12" TextWrapping="Wrap"/></Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
+                    </TabItem>
+                  </TabControl>
+                </Grid>
+              </Border>
+              <GridSplitter Grid.Row="1" ResizeDirection="Rows"/>
+              <!-- Persistent document properties -->
+              <Border Grid.Row="2" Classes="panel" Padding="16,12">
+                <Grid RowDefinitions="25,*,28">
+                  <Grid ColumnDefinitions="*,Auto"><TextBlock Text="IMAGE PROPERTIES" Classes="eyebrow"/><TextBlock Grid.Column="1" Text="{Binding SectionCount}" Classes="muted" FontSize="11"/></Grid>
+                  <Grid Grid.Row="1" ColumnDefinitions="*,*,*">
+                    <StackPanel Spacing="6"><TextBlock Text="TOOLCHAIN" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding Compiler}" FontSize="12"/></StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="IMAGE BASE" Classes="eyebrow" FontSize="9"/><SelectableTextBlock Text="{Binding ImageBase}" Classes="mono"/></StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="6"><TextBlock Text="ENTRY POINT · RVA" Classes="eyebrow" FontSize="9"/><SelectableTextBlock Text="{Binding EntryPoint}" Classes="mono"/></StackPanel>
+                  </Grid>
+                  <Grid Grid.Row="2" ColumnDefinitions="64,*,Auto">
+                    <TextBlock Text="SHA-256" Classes="quiet" FontSize="10" VerticalAlignment="Center"/>
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding FullHash}" Classes="mono" FontSize="10" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" ToolTip.Tip="{Binding FullHash}"/>
+                    <Button Grid.Column="2" Content="Copy hash" Classes="ghost" FontSize="10" Padding="8,4" Click="CopyHash" ToolTip.Tip="Copy full SHA-256"/>
+                  </Grid>
+                </Grid>
+              </Border>
+            </Grid>
+            <!-- Edit inspector -->
+            <Border Grid.Column="2" Classes="panel">
+              <Grid RowDefinitions="*,Auto">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <StackPanel Margin="20" Spacing="18">
+                    <StackPanel Spacing="5"><TextBlock Text="INSERTION" Classes="eyebrow"/><TextBlock Text="Make your edit" FontSize="21" FontWeight="SemiBold"/></StackPanel>
+                    <StackPanel Spacing="8" IsEnabled="{Binding CanInteract}"><TextBlock Text="Method"/><ComboBox Name="MethodSelector" ItemsSource="{Binding Methods}" SelectedIndex="{Binding Method}"/><TextBlock Text="{Binding MethodHint}" Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
+                    <StackPanel Spacing="9" IsEnabled="{Binding CanInteract}" IsVisible="{Binding IsInPlace}">
+                      <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Location" VerticalAlignment="Center"/><ComboBox Width="108" MinHeight="28" Padding="8,4" Grid.Column="1" ItemsSource="{Binding AddressKinds}" SelectedItem="{Binding AddressKind}"/></Grid>
+                      <TextBox Text="{Binding Address}" Classes="mono" Watermark="0x000012A0"/>
+                      <Grid ColumnDefinitions="*,8,*"><Button Content="Entry point" Classes="ghost" Click="UseEntryPoint" FontSize="11" Padding="6,6"/><Button Grid.Column="2" Content="Use selected" Classes="ghost" Click="UseSelected" FontSize="11" Padding="6,6"/></Grid>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource LineBrush}"/>
+                    <StackPanel Spacing="10" IsEnabled="{Binding CanInteract}">
+                      <TextBlock Text="Bytes to insert"/>
+                      <ComboBox Name="PayloadSelector" ItemsSource="{Binding PayloadKinds}" SelectedIndex="{Binding PayloadKind}"/>
+                      <StackPanel IsVisible="{Binding IsNop}" Spacing="9">
+                        <TextBox Text="{Binding NopCount}" Classes="mono" Watermark="Number of NOP bytes"/>
+                        <TextBlock Text="Each NOP occupies one byte (0x90). Use placeholders to test insertion capacity." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/>
+                      </StackPanel>
+                      <StackPanel IsVisible="{Binding IsHex}" Spacing="9"><TextBox Text="{Binding HexInput}" Classes="mono" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" Watermark="90 90 90 90"/><TextBlock Text="Enter hexadecimal byte pairs. Spaces and line breaks are accepted." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
+                      <StackPanel IsVisible="{Binding IsBin}" Spacing="9"><Button Content="Choose .bin file…" Click="ChooseBinary" HorizontalAlignment="Stretch"/><TextBlock Text="{Binding BinaryFilename}" Classes="mono accent" TextWrapping="Wrap"/><TextBlock Text="The file is inserted as raw bytes, without a loader or conversion." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
+                      <StackPanel IsVisible="{Binding IsAssembly}" Spacing="9"><Button Content="Open PIC editor…" Click="OpenPicEditor" HorizontalAlignment="Stretch"/><TextBlock Text="Write x64 assembly, start from a template, and check the compiled bytes." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
+                      <TextBlock Text="{Binding PayloadSummary}" Classes="mono accent" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource LineBrush}"/>
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" IsVisible="{Binding HasAnalysis}">
+                      <StackPanel Spacing="6"><TextBlock Text="SHIFT ZONES" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding ZoneCount}" FontSize="24"/></StackPanel>
+                      <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="REF. REPAIRS" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding ReferenceCount}" FontSize="24"/></StackPanel>
+                      <StackPanel Grid.Row="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="AFFECTED CODE" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding AffectedSize}" FontSize="15"/></StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,18,0,0"><TextBlock Text="PADDING FOUND" Classes="eyebrow" FontSize="9"/><TextBlock Text="{Binding AvailablePadding}" FontSize="15"/></StackPanel>
+                    </Grid>
+                    <StackPanel Spacing="8"><TextBlock Text="{Binding Verdict}" FontWeight="SemiBold"/><TextBlock Text="{Binding VerdictDetail}" Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="19"/></StackPanel>
+                    <TextBlock Text="{Binding Warnings}" IsVisible="{Binding HasWarnings}" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="19"/>
+                  </StackPanel>
+                </ScrollViewer>
+                <Border Grid.Row="1" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="20,16">
+                  <StackPanel Spacing="10">
+                    <Button Name="AnalyzeButton" Content="Analyze insertion   →" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="Analyze" IsEnabled="{Binding CanAnalyze}" ToolTip.Tip="Ctrl+Enter"/>
+                    <Button Name="ExportButton" Content="Export patched copy" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="Export" IsEnabled="{Binding CanExport}" ToolTip.Tip="Ctrl+Shift+S"/>
+                    <TextBlock Text="Preview first. Write only when you export." Classes="quiet" FontSize="10" HorizontalAlignment="Center"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
+        <Grid Grid.Row="3" IsVisible="{Binding IsBusy}" ColumnDefinitions="*,Auto" Margin="0,12,0,0"><ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Center"/><Button Grid.Column="1" Content="Cancel analysis" Classes="ghost" Click="Cancel" Padding="12,3" FontSize="11"/></Grid>
+      </Grid>
+    </Grid>
+    <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,Auto" Margin="18,0"><TextBlock Text="{Binding Status}" Classes="muted" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" Text="Ctrl+O  Open    ·    Ctrl+Enter  Analyze" Classes="quiet" FontSize="10" VerticalAlignment="Center"/></Grid>
+    </Border>
+  </Grid>
+</Window>

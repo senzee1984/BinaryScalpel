@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>BinaryScalpel</RootNamespace>
@@ -10,6 +10,11 @@
     <LangVersion>12</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Desktop/**/*.cs;Tests/**/*.cs;Tools/**/*.cs" />
+    <None Remove="Desktop/**;Tests/**;Tools/**" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- PE parsing library -->

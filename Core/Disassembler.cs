@@ -7,10 +7,11 @@ namespace BinaryScalpel.Core;
 /// Disassembler using Iced for x86-64 code analysis.
 /// Implements gap-jumping and recursive disassembly strategies.
 /// </summary>
-public class IcedDisassembler
+public partial class IcedDisassembler
 {
     private readonly PeAnalyzer _analyzer;
     private readonly byte[] _rawData;
+    private List<Reference>? _jumpTableCache;
 
     public IcedDisassembler(PeAnalyzer analyzer)
     {
@@ -27,129 +28,7 @@ public class IcedDisassembler
     /// <param name="filterInsertionRva">If set, only keep refs where instruction OR target >= this value</param>
     public List<Reference> CollectCodeReferences(uint? scanStart = null, uint? scanEnd = null, uint? filterInsertionRva = null)
     {
-        var references = new List<Reference>();
-        var text = _analyzer.GetTextSection();
-        if (text == null)
-            return references;
-
-        uint textRva = text.Rva;
-        uint textEnd = textRva + text.VirtualSize;
-
-        // Determine scan range
-        uint start = scanStart ?? textRva;
-        uint end = scanEnd ?? textEnd;
-        start = Math.Max(start, textRva);
-        end = Math.Min(end, textEnd);
-
-        if (start >= end)
-            return references;
-
-        int scanSize = (int)(end - start);
-        var textOffset = _analyzer.RvaToOffset(start);
-        if (textOffset == null)
-            return references;
-
-        byte[] codeBytes;
-        try
-        {
-            codeBytes = new byte[scanSize];
-            Array.Copy(_rawData, textOffset.Value, codeBytes, 0, Math.Min(scanSize, _rawData.Length - (int)textOffset.Value));
-        }
-        catch
-        {
-            return references;
-        }
-
-        // Gap-jumping disassembly
-        int currentOffset = 0;
-        const int maxGapSkip = 256;
-
-        while (currentOffset < codeBytes.Length)
-        {
-            ulong chunkRva = start + (uint)currentOffset;
-            var codeReader = new ByteArrayCodeReader(codeBytes, currentOffset, codeBytes.Length - currentOffset);
-            var decoder = Decoder.Create(64, codeReader);
-            decoder.IP = chunkRva;
-
-            bool madeProgress = false;
-            int lastInsnEnd = currentOffset;
-
-            while (decoder.IP < end)
-            {
-                var insn = decoder.Decode();
-                if (insn.IsInvalid)
-                    break;
-
-                madeProgress = true;
-                lastInsnEnd = (int)(insn.IP - start) + insn.Length;
-
-                // Collect references from this instruction
-                var refs = AnalyzeInstruction(insn, textRva, textEnd);
-
-                // Apply filter if specified - only keep refs that could need fixing
-                if (filterInsertionRva.HasValue)
-                {
-                    uint filterRva = filterInsertionRva.Value;
-                    foreach (var r in refs)
-                    {
-                        // Keep if instruction or target is at/after insertion point
-                        if (r.LocationRva >= filterRva || r.TargetRva >= filterRva)
-                            references.Add(r);
-                    }
-                }
-                else
-                {
-                    references.AddRange(refs);
-                }
-            }
-
-            if (madeProgress)
-            {
-                currentOffset = lastInsnEnd;
-            }
-            else
-            {
-                currentOffset++;
-            }
-
-            // Skip padding bytes
-            while (currentOffset < codeBytes.Length &&
-                   (codeBytes[currentOffset] == 0x00 || codeBytes[currentOffset] == 0xCC))
-            {
-                currentOffset++;
-            }
-
-            // Try to find code if disassembly failed
-            if (currentOffset < codeBytes.Length && !madeProgress)
-            {
-                bool foundCode = false;
-                int searchLimit = Math.Min(currentOffset + maxGapSkip, codeBytes.Length);
-
-                for (int probe = currentOffset; probe < searchLimit; probe++)
-                {
-                    byte b = codeBytes[probe];
-                    // Common x64 function prologue bytes
-                    if (b == 0x48 || b == 0x4C || b == 0x55 || b == 0x56 ||
-                        b == 0x57 || b == 0x53 || b == 0x41 || b == 0x40 ||
-                        (b >= 0x50 && b <= 0x5F))
-                    {
-                        currentOffset = probe;
-                        foundCode = true;
-                        break;
-                    }
-                    if (b == 0x00 || b == 0xCC || b == 0x90)
-                        continue;
-                    break;
-                }
-
-                if (!foundCode)
-                {
-                    currentOffset = ((currentOffset + 15) / 16) * 16;
-                }
-            }
-        }
-
-        return references;
+        return CurrentCodeReferences(scanStart, scanEnd, filterInsertionRva);
     }
 
     /// <summary>
@@ -271,118 +150,7 @@ public class IcedDisassembler
     /// </summary>
     public List<Reference> CollectDisp32TextReferences()
     {
-        var references = new List<Reference>();
-        var text = _analyzer.GetTextSection();
-        if (text == null)
-            return references;
-
-        uint textStart = text.Rva;
-        uint textEnd = textStart + text.VirtualSize;
-        var textOffset = _analyzer.RvaToOffset(textStart);
-        if (textOffset == null)
-            return references;
-
-        int textSize = (int)Math.Min(text.RawSize, _rawData.Length - textOffset.Value);
-        var textData = new byte[textSize];
-        Array.Copy(_rawData, textOffset.Value, textData, 0, textSize);
-
-        var processedInsns = new HashSet<uint>();
-        int currentOffset = 0;
-        const int maxGapSkip = 256;
-
-        while (currentOffset < textData.Length)
-        {
-            ulong chunkRva = textStart + (uint)currentOffset;
-            var codeReader = new ByteArrayCodeReader(textData, currentOffset, textData.Length - currentOffset);
-            var decoder = Decoder.Create(64, codeReader);
-            decoder.IP = chunkRva;
-
-            bool madeProgress = false;
-            int lastInsnEnd = currentOffset;
-
-            while (decoder.IP < textEnd)
-            {
-                var insn = decoder.Decode();
-                if (insn.IsInvalid)
-                    break;
-
-                madeProgress = true;
-                lastInsnEnd = (int)(insn.IP - textStart) + insn.Length;
-                uint insnRva = (uint)insn.IP;
-
-                // Check memory operands
-                for (int opIdx = 0; opIdx < insn.OpCount; opIdx++)
-                {
-                    if (insn.GetOpKind(opIdx) == OpKind.Memory)
-                    {
-                        // Skip RIP-relative (handled separately)
-                        if (insn.MemoryBase == Register.RIP)
-                            continue;
-
-                        long disp = (long)insn.MemoryDisplacement64;
-                        if (disp < 0)
-                            disp = (long)(insn.MemoryDisplacement64 & 0xFFFFFFFF);
-
-                        uint dispUnsigned = (uint)disp;
-
-                        // Check if displacement points to .text
-                        if (dispUnsigned >= textStart && dispUnsigned < textEnd)
-                        {
-                            int dispOffset = GetDisplacementOffset(insn);
-                            if (dispOffset > 0 && !processedInsns.Contains(insnRva))
-                            {
-                                processedInsns.Add(insnRva);
-                                references.Add(new Reference(
-                                    RefType.Disp32TextPtr,
-                                    insnRva,
-                                    dispUnsigned,
-                                    insn.Length,
-                                    dispOffset,
-                                    4
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (madeProgress)
-                currentOffset = lastInsnEnd;
-            else
-                currentOffset++;
-
-            // Skip padding
-            while (currentOffset < textData.Length &&
-                   (textData[currentOffset] == 0x00 || textData[currentOffset] == 0xCC))
-                currentOffset++;
-
-            // Find next code
-            if (currentOffset < textData.Length && !madeProgress)
-            {
-                bool foundCode = false;
-                int searchLimit = Math.Min(currentOffset + maxGapSkip, textData.Length);
-
-                for (int probe = currentOffset; probe < searchLimit; probe++)
-                {
-                    byte b = textData[probe];
-                    // REX prefixes (0x40-0x4F), common push/pop (0x50-0x5F)
-                    if ((b >= 0x40 && b <= 0x5F))
-                    {
-                        currentOffset = probe;
-                        foundCode = true;
-                        break;
-                    }
-                    if (b == 0x00 || b == 0xCC || b == 0x90)
-                        continue;
-                    break;
-                }
-
-                if (!foundCode)
-                    currentOffset = ((currentOffset + 15) / 16) * 16;
-            }
-        }
-
-        return references;
+        return CurrentDisp32References();
     }
 
     /// <summary>
@@ -391,6 +159,14 @@ public class IcedDisassembler
     /// </summary>
     /// <param name="filterInsertionRva">If set, only keep refs where target >= this value</param>
     public List<Reference> CollectJumpTableReferences(uint? filterInsertionRva = null)
+    {
+        _jumpTableCache ??= DiscoverJumpTableReferences();
+        return filterInsertionRva is { } minimum
+            ? _jumpTableCache.Where(r => r.TargetRva >= minimum).ToList()
+            : new(_jumpTableCache);
+    }
+
+    private List<Reference> DiscoverJumpTableReferences(uint? filterInsertionRva = null)
     {
         var references = new List<Reference>();
         var text = _analyzer.GetTextSection();
@@ -404,16 +180,14 @@ public class IcedDisassembler
         var processedEntryRvas = new HashSet<uint>();
 
         // Get exclusion regions as ranges (memory efficient)
-        var unwindRegions = _analyzer.GetUnwindInfoRegions();
+        var unwindRegions = new RvaRangeIndex(_analyzer.GetFullUnwindRegions());
 
         // Get CFG range for exclusion
         var (_, cfgInfo) = _analyzer.CollectCfgReferences();
         uint cfgStart = 0, cfgEnd = 0;
         if (cfgInfo.FunctionTableRva != 0 && cfgInfo.FunctionCount > 0)
         {
-            int cfgEntrySize = 4;
-            if ((cfgInfo.GuardFlags & 0x10000000) != 0)
-                cfgEntrySize += (int)((cfgInfo.GuardFlags >> 28) & 0xF);
+            int cfgEntrySize = 4 + (int)((cfgInfo.GuardFlags >> 28) & 0xF);
             cfgStart = cfgInfo.FunctionTableRva;
             cfgEnd = cfgStart + (uint)(cfgInfo.FunctionCount * cfgEntrySize);
         }
@@ -425,18 +199,15 @@ public class IcedDisassembler
             if (cfgStart > 0 && rva >= cfgStart && rva < cfgEnd)
                 return true;
             // Check unwind regions
-            foreach (var (start, end) in unwindRegions)
-            {
-                if (rva >= start && rva < end)
-                    return true;
-            }
-            return false;
+            return unwindRegions.Contains(rva);
         }
 
         // Method 1: Disassembly-based detection for inline jump tables in .text
         // Scan for: mov/movsxd reg, [base + index*4 + disp32] where disp32 points to .text
         var inlineJumpTableRvas = CollectInlineTextJumpTables(textStart, textEnd);
         foreach (var jtRva in inlineJumpTableRvas)
+            jumpTableRvas.Add(jtRva);
+        foreach (var jtRva in CodeBackedDataTables())
             jumpTableRvas.Add(jtRva);
 
         // Method 2: Heuristic scan of data sections
@@ -487,7 +258,16 @@ public class IcedDisassembler
 
                 if (consecutive >= minConsecutiveEntries)
                 {
-                    jumpTableRvas.Add(dsRva + (uint)i);
+                    uint table = dsRva + (uint)i;
+                    // Large .text sections make Unicode tables, sizes and fill values look
+                    // like RVAs. Match the prototype: without code-backed evidence every
+                    // entry must resolve to an instruction boundary in a known function.
+                    if (!jumpTableRvas.Contains(table))
+                    {
+                        var values = Enumerable.Range(0, consecutive)
+                            .Select(n => BitConverter.ToUInt32(_rawData, (int)dsOffset + i + n * 4)).ToArray();
+                        if (values.Distinct().Skip(1).Any() && values.All(IsCodeTarget)) jumpTableRvas.Add(table);
+                    }
                     i = j;
                 }
                 else
@@ -555,32 +335,7 @@ public class IcedDisassembler
     /// </summary>
     private HashSet<uint> CollectInlineTextJumpTables(uint textStart, uint textEnd)
     {
-        var jumpTableRvas = new HashSet<uint>();
-        var text = _analyzer.GetTextSection();
-        if (text == null)
-            return jumpTableRvas;
-
-        var textOffset = _analyzer.RvaToOffset(textStart);
-        if (textOffset == null)
-            return jumpTableRvas;
-
-        int textSize = (int)Math.Min(text.RawSize, _rawData.Length - textOffset.Value);
-        var textData = new byte[textSize];
-        Array.Copy(_rawData, textOffset.Value, textData, 0, textSize);
-
-        // Get function boundaries from .pdata for more precise disassembly
-        var functionRanges = _analyzer.GetFunctionRanges();
-
-        foreach (var (funcStart, funcEnd) in functionRanges)
-        {
-            if (funcStart < textStart || funcEnd > textEnd)
-                continue;
-
-            // Disassemble within this function's boundaries
-            ScanFunctionForJumpTables(textData, textStart, funcStart, funcEnd, textEnd, jumpTableRvas);
-        }
-
-        return jumpTableRvas;
+        return CurrentInlineTables(textStart, textEnd);
     }
 
     /// <summary>
@@ -686,15 +441,13 @@ public class IcedDisassembler
             return references;
 
         // Get exclusion regions as ranges
-        var unwindRegions = _analyzer.GetUnwindInfoRegions();
+        var unwindRegions = new RvaRangeIndex(_analyzer.GetFullUnwindRegions());
 
         var (_, cfgInfo) = _analyzer.CollectCfgReferences();
         uint cfgStart = 0, cfgEnd = 0;
         if (cfgInfo.FunctionTableRva != 0 && cfgInfo.FunctionCount > 0)
         {
-            int cfgEntrySize = 4;
-            if ((cfgInfo.GuardFlags & 0x10000000) != 0)
-                cfgEntrySize += (int)((cfgInfo.GuardFlags >> 28) & 0xF);
+            int cfgEntrySize = 4 + (int)((cfgInfo.GuardFlags >> 28) & 0xF);
             cfgStart = cfgInfo.FunctionTableRva;
             cfgEnd = cfgStart + (uint)(cfgInfo.FunctionCount * cfgEntrySize);
         }
@@ -709,9 +462,7 @@ public class IcedDisassembler
         {
             if (rva >= pdataStart && rva < pdataEnd) return true;
             if (cfgStart > 0 && rva >= cfgStart && rva < cfgEnd) return true;
-            foreach (var (start, end) in unwindRegions)
-                if (rva >= start && rva < end) return true;
-            return false;
+            return unwindRegions.Contains(rva);
         }
 
         var processedLocations = new HashSet<uint>();
